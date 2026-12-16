@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Thirds</title>
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Thirds">
+<link rel="apple-touch-icon" href="icon-512.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--y:#ffd60a;--g:#30e37a;--ink:#fff;--glass:rgba(20,20,20,.55)}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#000;color:var(--ink);font:500 15px/1.4 Inter,system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--y);outline-offset:3px}
+#vid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#view{position:fixed;inset:0;display:block;touch-action:none}
+.glass{background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<video id="vid" playsinline muted autoplay></video>
+<canvas id="view"></canvas>
+
+<style>
+#top{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;pointer-events:none}
+#top>*{pointer-events:auto}
+.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+.ib svg{width:22px;height:22px}
+.ib.off{opacity:.45}
+#hint{padding:9px 16px;border-radius:999px;font-weight:700;font-size:15px;white-space:nowrap;transition:background .2s,color .2s}
+#hint.good{background:var(--g);color:#04210f}
+#hint.go{background:var(--y);color:#1c1600}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 68px);transform:translateX(-50%);padding:7px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.on{opacity:1}
+</style>
+<div id="top">
+  <button class="ib glass" id="gridBtn" aria-label="Toggle grid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg></button>
+  <div id="hint" class="glass">Starting…</div>
+  <button class="ib glass" id="flipBtn" aria-label="Switch camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9.5 13.5a2.8 2.8 0 0 1 5-1.6M14.5 13.5a2.8 2.8 0 0 1-5 1.6"/><path d="M14.6 10.3v1.7h-1.7M9.4 16.7V15h1.7"/></svg></button>
+</div>
+<div id="toast" class="glass"></div>
+
+<style>
+#bottom{position:fixed;left:0;right:0;bottom:0;padding:0 22px calc(env(safe-area-inset-bottom) + 18px);display:flex;flex-direction:column;align-items:center;gap:16px}
+#zooms{display:flex;gap:6px;padding:4px;border-radius:999px}
+#zooms button{min-width:40px;height:36px;border-radius:999px;font-size:13px;font-weight:700}
+#zooms button.on{background:rgba(255,255,255,.18);color:var(--y)}
+#ctrl{width:100%;max-width:420px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+#thumb{width:52px;height:52px;border-radius:12px;overflow:hidden;border:2px solid rgba(255,255,255,.8);background:#222 center/cover;justify-self:start;visibility:hidden}
+#shutter{width:78px;height:78px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center}
+#shutter span{width:62px;height:62px;border-radius:50%;background:#fff;transition:transform .12s,background .2s}
+#shutter:active span{transform:scale(.9)}
+#shutter.good span{background:var(--g)}
+#mode{justify-self:end;font-size:12px;font-weight:700;padding:8px 12px;border-radius:999px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+</style>
+<div id="bottom">
+  <div id="zooms" class="glass"></div>
+  <div id="ctrl">
+    <button id="thumb" aria-label="Open last photo"></button>
+    <button id="shutter" aria-label="Take photo"><span></span></button>
+    <button id="mode" class="glass" aria-label="Subject mode">Auto</button>
+  </div>
+</div>
+<div id="flash"></div>
+
+<style>
+#sheet{position:fixed;inset:0;background:#000;display:none;flex-direction:column;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);gap:14px}
+#sheet.on{display:flex}
+#shead{display:flex;align-items:center;justify-content:space-between}
+#shead b{font-size:17px}
+#seg{display:flex;padding:3px;border-radius:999px;background:#1c1c1e;align-self:center}
+#seg button{padding:8px 18px;border-radius:999px;font-weight:700;font-size:14px;color:#aaa}
+#seg button.on{background:#3a3a3c;color:#fff}
+#seg button:disabled{opacity:.35}
+#pwrap{flex:1;min-height:0;display:grid;place-items:center}
+#pimg{max-width:100%;max-height:100%;border-radius:10px;object-fit:contain}
+#pnote{text-align:center;color:#aaa;font-size:13px;min-height:18px}
+#sact{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#sact button{height:52px;border-radius:14px;font-weight:700;font-size:16px;background:#1c1c1e}
+#sact #save{background:var(--y);color:#1c1600}
+</style>
+<div id="sheet" role="dialog" aria-label="Photo preview">
+  <div id="shead"><button class="ib" id="close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><b>Your shot</b><span style="width:44px"></span></div>
+  <div id="seg"><button id="segO" class="on">Original</button><button id="segR">Reframed</button></div>
+  <div id="pwrap"><img id="pimg" alt="Captured photo"></div>
+  <div id="pnote"></div>
+  <div id="sact"><button id="retake">Retake</button><button id="save">Save</button></div>
+</div>
+
+<style>
+#start{position:fixed;inset:0;background:#0b0b0c;display:flex;flex-direction:column;justify-content:flex-end;padding:calc(env(safe-area-inset-top) + 24px) 26px calc(env(safe-area-inset-bottom) + 30px);gap:18px}
+#start .art{flex:1;display:grid;place-items:center;min-height:0}
+#start .art svg{width:min(78vw,340px);height:auto}
+#start h1{font-size:44px;line-height:1.05;font-weight:800;letter-spacing:-.02em}
+#start p{color:#b8b8bc;font-size:16px;max-width:34ch}
+#go{height:58px;border-radius:16px;background:var(--y);color:#1c1600;font-weight:800;font-size:17px}
+#go:disabled{opacity:.6}
+#err{color:#ff8a7a;font-size:14px;min-height:20px}
+</style>
+<div id="start">
+  <div class="art"><svg viewBox="0 0 300 380"><rect width="300" height="380" rx="26" fill="#1a1a1c"/><path d="M100 0v380M200 0v380M0 127h300M0 253h300" stroke="#fff" stroke-opacity=".22" stroke-width="2"/><path d="M0 300 Q150 270 300 292 V380 H0z" fill="#2a2a2e"/><circle cx="72" cy="70" r="26" fill="#ffd60a" fill-opacity=".85"/><rect x="168" y="214" width="64" height="72" rx="10" fill="none" stroke="#ffd60a" stroke-width="5"/><path d="M180 270h40l-6-22h-28z" fill="#fff" fill-opacity=".85"/><path d="M200 253" stroke="#ffd60a"/><path d="M193 250 L200 253" stroke="#ffd60a" stroke-width="4"/><path d="M190 253h20M200 243v20" stroke="#ffd60a" stroke-width="4" stroke-linecap="round"/></svg></div>
+  <h1>Thirds</h1>
+  <p>Point your camera at anything. Thirds spots the subject, shows you where it belongs in the frame, and tells you which way to move.</p>
+  <div id="err"></div>
+  <button id="go">Start camera</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const vid = $('#vid'), cv = $('#view'), cx = cv.getContext('2d');
+const hint = $('#hint'), toastEl = $('#toast'), shutter = $('#shutter'), modeBtn = $('#mode');
+
+let model = null, modelP = null, stream = null, facing = 'environment', zoom = 1, grid = true;
+let dets = [], subj = null, locked = null, lost = 0, miss = 0, busy = false, lastDet = 0, running = false;
+let src = {x:0, y:0, w:1, h:1, s:1}, W = 0, H = 0, dpr = 1;
+let sb = null, wasGood = false, others = [], shot = null, view = 'o';
+const ZOOMS = [1, 2, 3];
+
+const mirror = () => facing === 'user';
+
+function resize(){
+  dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+}
+addEventListener('resize', resize); resize();
+
+let tt;
+function toast(t){ toastEl.textContent = t; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toastEl.classList.remove('on'), 1600); }
+function setHint(t, cls){ if (hint.textContent !== t) hint.textContent = t; hint.className = 'glass' + (cls ? ' ' + cls : ''); }
+
+// zoom chips
+$('#zooms').innerHTML = ZOOMS.map(z => `<button data-z="${z}" class="${z===1?'on':''}">${z}x</button>`).join('');
+$('#zooms').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  zoom = +b.dataset.z; sb = null;
+  document.querySelectorAll('#zooms button').forEach(x => x.classList.toggle('on', x === b));
+});
+
+$('#gridBtn').onclick = () => { grid = !grid; $('#gridBtn').classList.toggle('off', !grid); };
+$('#flipBtn').onclick = async () => {
+  facing = facing === 'environment' ? 'user' : 'environment';
+  locked = null; subj = null; sb = null; updateMode();
+  try { await startCam(); } catch (e) { toast('Could not switch camera'); }
+};
+
+function loadModel(){
+  if (!modelP) modelP = cocoSsd.load({base: 'lite_mobilenet_v2'}).then(m => model = m);
+  return modelP;
+}
+
+async function startCam(){
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: {facingMode: {ideal: facing}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false
+  });
+  vid.srcObject = stream;
+  await vid.play();
+}
+
+$('#go').onclick = async () => {
+  const go = $('#go'), err = $('#err');
+  err.textContent = '';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    err.textContent = 'This browser can’t open the camera here. Open the page over https (your GitHub Pages link).';
+    return;
+  }
+  go.disabled = true; go.textContent = 'Opening camera…';
+  try {
+    await startCam();
+  } catch (e){
+    go.disabled = false; go.textContent = 'Try again';
+    err.textContent = e && e.name === 'NotAllowedError'
+      ? 'Camera access was blocked. Allow it in your browser settings, then try again.'
+      : 'Couldn’t open the camera (' + (e && e.name || 'error') + ').';
+    return;
+  }
+  $('#start').style.display = 'none';
+  setHint('Loading the shot finder…');
+  loadModel().catch(() => setHint('Couldn’t load the shot finder — check your connection'));
+  if (!running){ running = true; requestAnimationFrame(frame); }
+};
+// start downloading the model while the intro screen is up
+if (window.cocoSsd) loadModel().catch(() => {});
+
+function calcSrc(){
+  const vw = vid.videoWidth, vh = vid.videoHeight;
+  if (!vw || !vh) return false;
+  const s = Math.max(W / vw, H / vh) * zoom, w = W / s, h = H / s;
+  src = {x: (vw - w) / 2, y: (vh - h) / 2, w, h, s};
+  return true;
+}
+function toScr(b){
+  let x = (b[0] - src.x) * src.s;
+  const y = (b[1] - src.y) * src.s, w = b[2] * src.s, h = b[3] * src.s;
+  if (mirror()) x = W - (x + w);
+  return {x, y, w, h};
+}
+function iou(a, b){
+  const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+  const x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
+  const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  return i / (a[2] * a[3] + b[2] * b[3] - i || 1);
+}
+function visible(d){
+  const [x, y, w, h] = d.bbox, mx = x + w / 2, my = y + h / 2;
+  return mx > src.x && mx < src.x + src.w && my > src.y && my < src.y + src.h;
+}
+
+async function detect(){
+  if (!model || busy || vid.readyState < 2 || document.hidden) return;
+  busy = true;
+  try { dets = await model.detect(vid, 12, 0.45); pick(); } catch (e) {}
+  busy = false;
+}
+
+function pick(){
+  const vis = dets.filter(visible);
+  if (locked){
+    let best = null, bi = 0;
+    for (const d of vis){ if (d.class !== locked.class) continue; const v = iou(d.bbox, locked.bbox); if (v > bi){ bi = v; best = d; } }
+    if (best && bi > 0.08){ locked = {class: best.class, bbox: best.bbox}; subj = locked; lost = 0; return; }
+    if (++lost > 10){ locked = null; toast('Lost it — back to auto'); updateMode(); }
+    else return;
+  }
+  const area = src.w * src.h;
+  let best = null, bs = 0;
+  for (const d of vis){
+    const a = d.bbox[2] * d.bbox[3] / area;
+    const sz = a < 0.004 ? 0 : a < 0.02 ? a / 0.02 : a < 0.3 ? 1 : Math.max(0, 1 - (a - 0.3) * 2);
+    let sc = d.score * sz;
+    if (subj && d.class === subj.class && iou(d.bbox, subj.bbox) > 0.25) sc *= 1.4; // stay on the same thing
+    if (sc > bs){ bs = sc; best = d; }
+  }
+  if (best){ subj = {class: best.class, bbox: best.bbox}; miss = 0; }
+  else if (++miss > 6){ subj = null; sb = null; }
+}
+
+function lerpBox(a, b, k){ return a ? {x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, w: a.w + (b.w - a.w) * k, h: a.h + (b.h - a.h) * k} : b; }
+
+function rr(x, y, w, h, r){
+  r = Math.min(r, w / 2, h / 2);
+  cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r);
+  cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath();
+}
+
+function frame(t){
+  requestAnimationFrame(frame);
+  if (!calcSrc()) return;
+  if (t - lastDet > 130){ lastDet = t; detect(); }
+
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (mirror()){ cx.save(); cx.translate(W, 0); cx.scale(-1, 1); }
+  cx.drawImage(vid, src.x, src.y, src.w, src.h, 0, 0, W, H);
+  if (mirror()) cx.restore();
+
+  if (grid){
+    cx.strokeStyle = 'rgba(255,255,255,.38)'; cx.lineWidth = 1; cx.beginPath();
+    for (const f of [1/3, 2/3]){ cx.moveTo(W * f, 0); cx.lineTo(W * f, H); cx.moveTo(0, H * f); cx.lineTo(W, H * f); }
+    cx.stroke();
+  }
+
+  // other things it found (tap one to lock on)
+  others = [];
+  for (const d of dets){
+    if (!visible(d) || (subj && d.bbox === subj.bbox)) continue;
+    const r = toScr(d.bbox); others.push({r, d});
+    cx.strokeStyle = 'rgba(255,255,255,.45)'; cx.lineWidth = 1.5; rr(r.x, r.y, r.w, r.h, 10); cx.stroke();
+    cx.fillStyle = 'rgba(255,255,255,.8)'; cx.font = '600 11px Inter,system-ui,sans-serif';
+    cx.fillText(d.class, r.x + 6, Math.max(12, r.y - 6));
+  }
+
+  if (!model){ setHint('Loading the shot finder…'); shutter.classList.remove('good'); return; }
+  if (!subj){ setHint('Looking for a subject…'); shutter.classList.remove('good'); wasGood = false; return; }
+
+  const tr = toScr(subj.bbox);
+  sb = lerpBox(sb, tr, 0.35);
+  const c = {x: sb.x + sb.w / 2, y: sb.y + sb.h / 2};
+  const pts = [[W/3, H/3], [2*W/3, H/3], [W/3, 2*H/3], [2*W/3, 2*H/3]];
+  let p = pts[0], pd = 1e9;
+  for (const q of pts){ const d = Math.hypot(q[0] - c.x, q[1] - c.y); if (d < pd){ pd = d; p = q; } }
+  const good = pd / Math.min(W, H) < 0.055;
+  const col = good ? '#30e37a' : '#ffd60a';
+
+  // dashed guide line from subject to its spot
+  if (!good){
+    cx.setLineDash([6, 7]); cx.strokeStyle = col; cx.lineWidth = 2;
+    cx.beginPath(); cx.moveTo(c.x, c.y); cx.lineTo(p[0], p[1]); cx.stroke(); cx.setLineDash([]);
+  }
+  // crosshair on the thirds point
+  cx.strokeStyle = col; cx.lineWidth = 2.5; cx.lineCap = 'round'; cx.beginPath();
+  cx.moveTo(p[0] - 10, p[1]); cx.lineTo(p[0] + 10, p[1]); cx.moveTo(p[0], p[1] - 10); cx.lineTo(p[0], p[1] + 10); cx.stroke();
+  // subject box
+  cx.lineWidth = 3; cx.strokeStyle = col; rr(sb.x, sb.y, sb.w, sb.h, 14); cx.stroke();
+  cx.fillStyle = col; cx.beginPath(); cx.arc(c.x, c.y, 4, 0, 7); cx.fill();
+  // label
+  cx.font = '700 12px Inter,system-ui,sans-serif';
+  const lab = (locked ? '● ' : '') + subj.class, lw = cx.measureText(lab).width + 14;
+  const ly = sb.y - 26 < 4 ? sb.y + sb.h + 6 : sb.y - 26;
+  cx.fillStyle = col; rr(sb.x, ly, lw, 20, 10); cx.fill();
+  cx.fillStyle = '#111'; cx.fillText(lab, sb.x + 7, ly + 14);
+
+  if (good){
+    setHint('That’s the shot — take it', 'good'); shutter.classList.add('good');
+    if (!wasGood && navigator.vibrate) navigator.vibrate(18);
+    wasGood = true;
+  } else {
+    wasGood = false; shutter.classList.remove('good');
+    const dx = p[0] - c.x, dy = p[1] - c.y, m = Math.min(W, H) * 0.04;
+    // subject needs to move right on screen -> turn the camera left (flipped for selfie view)
+    let hx = Math.abs(dx) > m ? ((dx > 0) !== mirror() ? 'Pan left ←' : 'Pan right →') : '';
+    let vy = Math.abs(dy) > m ? (dy > 0 ? 'Tilt up ↑' : 'Tilt down ↓') : '';
+    const parts = Math.abs(dx) >= Math.abs(dy) ? [hx, vy] : [vy, hx];
+    setHint(parts.filter(Boolean).join('  ·  ') || 'Almost…', 'go');
+  }
+}
+
+// tap a box to lock onto it, tap empty space to go back to auto
+cv.addEventListener('click', e => {
+  const x = e.clientX, y = e.clientY;
+  const hit = others.find(o => x >= o.r.x && x <= o.r.x + o.r.w && y >= o.r.y && y <= o.r.y + o.r.h);
+  if (hit){ locked = {class: hit.d.class, bbox: hit.d.bbox}; subj = locked; lost = 0; sb = null; toast('Locked on ' + hit.d.class); }
+  else if (subj && sb && x >= sb.x && x <= sb.x + sb.w && y >= sb.y && y <= sb.y + sb.h){
+    if (!locked){ locked = {...subj}; lost = 0; toast('Locked on ' + subj.class); }
+  }
+  else if (locked){ locked = null; toast('Auto mode'); }
+  updateMode();
+});
+function updateMode(){ modeBtn.textContent = locked ? 'Locked: ' + locked.class : 'Auto'; }
+modeBtn.onclick = () => { if (locked){ locked = null; toast('Auto mode'); } else toast('Tap a box to lock onto it'); updateMode(); };
+
+// best crop that puts the subject on a thirds point
+function reframe(IW, IH, b){
+  const mx = b[0] + b[2] / 2, my = b[1] + b[3] / 2, rx = mx / IW, ry = my / IH;
+  const near = [[1/3,1/3],[2/3,1/3],[1/3,2/3],[2/3,2/3]].some(([a, c]) => Math.hypot(a - rx, c - ry) < 0.04);
+  if (near) return null;
+  for (let s = 0.95; s >= 0.45; s -= 0.025){
+    const w = IW * s, h = IH * s; let best = null, bd = 1e9;
+    for (const tx of [1/3, 2/3]) for (const ty of [1/3, 2/3]){
+      const x = mx - tx * w, y = my - ty * h;
+      if (x < 0 || y < 0 || x + w > IW || y + h > IH) continue;
+      if (b[0] < x || b[1] < y || b[0] + b[2] > x + w || b[1] + b[3] > y + h) continue;
+      const d = Math.hypot(tx - rx, ty - ry);
+      if (d < bd){ bd = d; best = {x, y, w, h}; }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+shutter.onclick = () => {
+  if (!vid.videoWidth) return;
+  const c = document.createElement('canvas');
+  c.width = Math.round(src.w); c.height = Math.round(src.h);
+  const g = c.getContext('2d');
+  if (mirror()){ g.translate(c.width, 0); g.scale(-1, 1); }
+  g.drawImage(vid, src.x, src.y, src.w, src.h, 0, 0, c.width, c.height);
+  const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = '.8';
+  requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = '0'; });
+
+  let crop = null;
+  if (subj){
+    const b = [subj.bbox[0] - src.x, subj.bbox[1] - src.y, subj.bbox[2], subj.bbox[3]];
+    if (mirror()) b[0] = c.width - (b[0] + b[2]);
+    crop = reframe(c.width, c.height, b);
+  }
+  let rc = null;
+  if (crop){
+    rc = document.createElement('canvas'); rc.width = Math.round(crop.w); rc.height = Math.round(crop.h);
+    rc.getContext('2d').drawImage(c, crop.x, crop.y, crop.w, crop.h, 0, 0, rc.width, rc.height);
+  }
+  shot = {o: c, r: rc, wasGood, had: !!subj};
+  const th = $('#thumb'); th.style.backgroundImage = `url(${c.toDataURL('image/jpeg', .6)})`; th.style.visibility = 'visible';
+  openSheet(rc ? 'r' : 'o');
+};
+
+function showView(v){
+  view = v;
+  $('#segO').classList.toggle('on', v === 'o'); $('#segR').classList.toggle('on', v === 'r');
+  $('#pimg').src = (v === 'r' ? shot.r : shot.o).toDataURL('image/jpeg', .9);
+  $('#pnote').textContent = v === 'r'
+    ? 'Cropped so the ' + (subj ? subj.class : 'subject') + ' sits on a thirds line'
+    : (shot.r ? 'As you took it' : shot.wasGood ? 'Already framed on the thirds — nice' : shot.had ? 'No better crop found for this one' : 'No subject found in this one');
+}
+function openSheet(v){ $('#segR').disabled = !shot.r; showView(v); $('#sheet').classList.add('on'); }
+function closeSheet(){ $('#sheet').classList.remove('on'); }
+$('#segO').onclick = () => showView('o');
+$('#segR').onclick = () => shot.r && showView('r');
+$('#close').onclick = closeSheet; $('#retake').onclick = closeSheet;
+$('#thumb').onclick = () => shot && openSheet(view === 'r' && shot.r ? 'r' : 'o');
+
+$('#save').onclick = async () => {
+  const c = view === 'r' && shot.r ? shot.r : shot.o;
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .92));
+  const file = new File([blob], 'thirds-' + Date.now() + '.jpg', {type: 'image/jpeg'});
+  if (navigator.canShare && navigator.canShare({files: [file]})){
+    try { await navigator.share({files: [file]}); return; }
+    catch (e){ if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Saved');
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && stream && vid.paused) vid.play().catch(() => {});
+});
+}
+</script>
+</body>
+</html>
