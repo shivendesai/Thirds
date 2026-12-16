@@ -12,7 +12,6 @@
 <link rel="apple-touch-icon" href="icon-512.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{--y:#ffd60a;--g:#30e37a;--ink:#fff;--glass:rgba(20,20,20,.55)}
@@ -33,14 +32,15 @@ button:focus-visible{outline:2px solid var(--y);outline-offset:3px}
 <style>
 #top{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;pointer-events:none}
 #top>*{pointer-events:auto}
-.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none}
 .ib svg{width:22px;height:22px}
 .ib.off{opacity:.45}
-#hint{padding:9px 16px;border-radius:999px;font-weight:700;font-size:15px;white-space:nowrap;transition:background .2s,color .2s}
+#hint{padding:9px 16px;border-radius:999px;font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .2s,color .2s}
 #hint.good{background:var(--g);color:#04210f}
 #hint.go{background:var(--y);color:#1c1600}
-#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 68px);transform:translateX(-50%);padding:7px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 68px);transform:translateX(-50%);padding:7px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
 #toast.on{opacity:1}
+#dbg{position:fixed;left:14px;top:calc(env(safe-area-inset-top) + 64px);font:600 11px/1.4 ui-monospace,monospace;color:#9f9;background:rgba(0,0,0,.5);padding:4px 6px;border-radius:6px;display:none;white-space:pre}
 </style>
 <div id="top">
   <button class="ib glass" id="gridBtn" aria-label="Toggle grid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg></button>
@@ -48,6 +48,7 @@ button:focus-visible{outline:2px solid var(--y);outline-offset:3px}
   <button class="ib glass" id="flipBtn" aria-label="Switch camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9.5 13.5a2.8 2.8 0 0 1 5-1.6M14.5 13.5a2.8 2.8 0 0 1-5 1.6"/><path d="M14.6 10.3v1.7h-1.7M9.4 16.7V15h1.7"/></svg></button>
 </div>
 <div id="toast" class="glass"></div>
+<div id="dbg"></div>
 
 <style>
 #bottom{position:fixed;left:0;right:0;bottom:0;padding:0 22px calc(env(safe-area-inset-bottom) + 18px);display:flex;flex-direction:column;align-items:center;gap:16px}
@@ -60,6 +61,9 @@ button:focus-visible{outline:2px solid var(--y);outline-offset:3px}
 #shutter span{width:62px;height:62px;border-radius:50%;background:#fff;transition:transform .12s,background .2s}
 #shutter:active span{transform:scale(.9)}
 #shutter.good span{background:var(--g)}
+#shutter.busy span{background:#777;transform:scale(.8)}
+#best{position:fixed;right:18px;bottom:calc(env(safe-area-inset-bottom) + 176px);width:64px;height:86px;border-radius:12px;border:2px solid var(--y);background:#222 center/cover;visibility:hidden;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+#best span{position:absolute;left:50%;bottom:-11px;transform:translateX(-50%);background:var(--y);color:#1c1600;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;white-space:nowrap}
 #mode{justify-self:end;font-size:12px;font-weight:700;padding:8px 12px;border-radius:999px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
 </style>
@@ -71,19 +75,22 @@ button:focus-visible{outline:2px solid var(--y);outline-offset:3px}
     <button id="mode" class="glass" aria-label="Subject mode">Auto</button>
   </div>
 </div>
+<button id="best" aria-label="Open the best shot seen so far"><span>Best so far</span></button>
 <div id="flash"></div>
 
 <style>
-#sheet{position:fixed;inset:0;background:#000;display:none;flex-direction:column;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);gap:14px}
+#sheet{position:fixed;inset:0;background:#000;display:none;flex-direction:column;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);gap:12px}
 #sheet.on{display:flex}
 #shead{display:flex;align-items:center;justify-content:space-between}
 #shead b{font-size:17px}
-#seg{display:flex;padding:3px;border-radius:999px;background:#1c1c1e;align-self:center}
-#seg button{padding:8px 18px;border-radius:999px;font-weight:700;font-size:14px;color:#aaa}
-#seg button.on{background:#3a3a3c;color:#fff}
-#seg button:disabled{opacity:.35}
-#pwrap{flex:1;min-height:0;display:grid;place-items:center}
-#pimg{max-width:100%;max-height:100%;border-radius:10px;object-fit:contain}
+.seg{display:flex;padding:3px;border-radius:999px;background:#1c1c1e;align-self:center}
+.seg button{padding:8px 16px;border-radius:999px;font-weight:700;font-size:14px;color:#aaa}
+.seg button.on{background:#3a3a3c;color:#fff}
+#looks{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+#looks button{padding:7px 13px;border-radius:999px;font-size:13px;font-weight:700;background:#1c1c1e;color:#bbb}
+#looks button.on{background:var(--y);color:#1c1600}
+#pwrap{flex:1;min-height:0;position:relative}
+#pimg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #pnote{text-align:center;color:#aaa;font-size:13px;min-height:18px}
 #sact{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #sact button{height:52px;border-radius:14px;font-weight:700;font-size:16px;background:#1c1c1e}
@@ -91,333 +98,364 @@ button:focus-visible{outline:2px solid var(--y);outline-offset:3px}
 </style>
 <div id="sheet" role="dialog" aria-label="Photo preview">
   <div id="shead"><button class="ib" id="close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><b>Your shot</b><span style="width:44px"></span></div>
-  <div id="seg"><button id="segO" class="on">Original</button><button id="segR">Reframed</button></div>
+  <div class="seg" id="seg"><button id="segB" class="on">Best shot</button><button id="segO">Full frame</button></div>
   <div id="pwrap"><img id="pimg" alt="Captured photo"></div>
   <div id="pnote"></div>
+  <div id="looks"></div>
   <div id="sact"><button id="retake">Retake</button><button id="save">Save</button></div>
 </div>
 
 <style>
-#start{position:fixed;inset:0;background:#0b0b0c;display:flex;flex-direction:column;justify-content:flex-end;padding:calc(env(safe-area-inset-top) + 24px) 26px calc(env(safe-area-inset-bottom) + 30px);gap:18px}
+#start{position:fixed;inset:0;background:#0b0b0c;display:flex;flex-direction:column;justify-content:flex-end;padding:calc(env(safe-area-inset-top) + 24px) 26px calc(env(safe-area-inset-bottom) + 30px);gap:16px}
 #start .art{flex:1;display:grid;place-items:center;min-height:0}
 #start .art svg{width:min(78vw,340px);height:auto}
 #start h1{font-size:44px;line-height:1.05;font-weight:800;letter-spacing:-.02em}
-#start p{color:#b8b8bc;font-size:16px;max-width:34ch}
+#start p{color:#b8b8bc;font-size:16px;max-width:36ch}
 #go{height:58px;border-radius:16px;background:var(--y);color:#1c1600;font-weight:800;font-size:17px}
 #go:disabled{opacity:.6}
 #err{color:#ff8a7a;font-size:14px;min-height:20px}
+#lstat{color:#8a8a90;font-size:13px}
 </style>
 <div id="start">
-  <div class="art"><svg viewBox="0 0 300 380"><rect width="300" height="380" rx="26" fill="#1a1a1c"/><path d="M100 0v380M200 0v380M0 127h300M0 253h300" stroke="#fff" stroke-opacity=".22" stroke-width="2"/><path d="M0 300 Q150 270 300 292 V380 H0z" fill="#2a2a2e"/><circle cx="72" cy="70" r="26" fill="#ffd60a" fill-opacity=".85"/><rect x="168" y="214" width="64" height="72" rx="10" fill="none" stroke="#ffd60a" stroke-width="5"/><path d="M180 270h40l-6-22h-28z" fill="#fff" fill-opacity=".85"/><path d="M200 253" stroke="#ffd60a"/><path d="M193 250 L200 253" stroke="#ffd60a" stroke-width="4"/><path d="M190 253h20M200 243v20" stroke="#ffd60a" stroke-width="4" stroke-linecap="round"/></svg></div>
+  <div class="art"><svg viewBox="0 0 300 380"><rect width="300" height="380" rx="26" fill="#1a1a1c"/><path d="M100 0v380M200 0v380M0 127h300M0 253h300" stroke="#fff" stroke-opacity=".22" stroke-width="2"/><path d="M0 300 Q150 270 300 292 V380 H0z" fill="#2a2a2e"/><circle cx="72" cy="70" r="26" fill="#ffd60a" fill-opacity=".85"/><path d="M180 270h40l-6-22h-28z" fill="#fff" fill-opacity=".85"/><path d="M52 40h-16v16M248 40h16v16M52 330h-16v-16M248 330h16v-16" fill="none" stroke="#ffd60a" stroke-width="6" stroke-linecap="round"/><path d="M190 253h20M200 243v20" stroke="#ffd60a" stroke-width="4" stroke-linecap="round"/></svg></div>
   <h1>Thirds</h1>
-  <p>Point your camera at anything. Thirds spots the subject, shows you where it belongs in the frame, and tells you which way to move.</p>
+  <p>Hold up your phone. Thirds scans the scene, finds the best shot in it, and shows you how to frame it. Every photo gets straightened, cropped and color graded.</p>
+  <div id="lstat">Loading AI models…</div>
   <div id="err"></div>
   <button id="go">Start camera</button>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.js"></script>
+<script src="engine.js"></script>
 <script>
 {
-const $ = s => document.querySelector(s);
+const T = window.Thirds, $ = s => document.querySelector(s);
 const vid = $('#vid'), cv = $('#view'), cx = cv.getContext('2d');
-const hint = $('#hint'), toastEl = $('#toast'), shutter = $('#shutter'), modeBtn = $('#mode');
+const hint = $('#hint'), toastEl = $('#toast'), shutter = $('#shutter'), modeBtn = $('#mode'), dbg = $('#dbg');
+const DEBUG = /debug/.test(location.search + location.hash);
+if (DEBUG) dbg.style.display = 'block';
 
-let model = null, modelP = null, stream = null, facing = 'environment', zoom = 1, grid = true;
-let dets = [], subj = null, locked = null, lost = 0, miss = 0, busy = false, lastDet = 0, running = false;
-let src = {x:0, y:0, w:1, h:1, s:1}, W = 0, H = 0, dpr = 1;
-let sb = null, wasGood = false, others = [], shot = null, view = 'o';
+let stream = null, facing = 'environment', zoom = 1, grid = true, running = false, modelsReady = false, modelErr = null;
+let src = {x: 0, y: 0, w: 1, h: 1, s: 1}, W = 0, H = 0, dpr = 1;
+const tracker = new T.Tracker();
+let live = [], subjId = null, locked = null, sal = null;
+let sug = null, sugDraw = null, pend = null, pendN = 0, lastSearch = 0, searching = false;
+let roll = null, rollS = 0, stats = {det: 0, search: 0, fps: 0};
+let shot = null, view = 'b', look = 'natural', wasGood = false;
+let hist = [], bestSeen = null, curScore = null, curNima = 5;
 const ZOOMS = [1, 2, 3];
-
 const mirror = () => facing === 'user';
 
-function resize(){
-  dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
-  cv.width = W * dpr; cv.height = H * dpr;
-}
+function resize() { dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; }
 addEventListener('resize', resize); resize();
 
 let tt;
-function toast(t){ toastEl.textContent = t; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toastEl.classList.remove('on'), 1600); }
-function setHint(t, cls){ if (hint.textContent !== t) hint.textContent = t; hint.className = 'glass' + (cls ? ' ' + cls : ''); }
+function toast(t) { toastEl.textContent = t; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toastEl.classList.remove('on'), 1700); }
+function setHint(t, cls) { if (hint.textContent !== t) hint.textContent = t; const c = 'glass' + (cls ? ' ' + cls : ''); if (hint.className !== c) hint.className = c; }
 
-// zoom chips
-$('#zooms').innerHTML = ZOOMS.map(z => `<button data-z="${z}" class="${z===1?'on':''}">${z}x</button>`).join('');
+// ---------- models load in the background right away
+T.load('./', s => { $('#lstat').textContent = s; if (running) setHint(s); })
+  .then(() => { modelsReady = true; $('#lstat').textContent = 'AI ready (' + T.ep + ')'; })
+  .catch(e => { modelErr = e; $('#lstat').textContent = 'Couldn’t load the AI models: ' + e.message; });
+
+// ---------- controls
+$('#zooms').innerHTML = ZOOMS.map(z => `<button data-z="${z}" class="${z === 1 ? 'on' : ''}">${z}x</button>`).join('');
 $('#zooms').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  zoom = +b.dataset.z; sb = null;
+  zoom = +b.dataset.z; sug = sugDraw = null; tracker.t = [];
   document.querySelectorAll('#zooms button').forEach(x => x.classList.toggle('on', x === b));
 });
-
 $('#gridBtn').onclick = () => { grid = !grid; $('#gridBtn').classList.toggle('off', !grid); };
 $('#flipBtn').onclick = async () => {
-  facing = facing === 'environment' ? 'user' : 'environment';
-  locked = null; subj = null; sb = null; updateMode();
-  try { await startCam(); } catch (e) { toast('Could not switch camera'); }
+  facing = facing === 'environment' ? 'user' : 'environment'; locked = null; sug = sugDraw = null; tracker.t = []; updateMode();
+  try { await startCam(); } catch (e) { toast('Couldn’t switch camera'); }
 };
 
-function loadModel(){
-  if (!modelP) modelP = cocoSsd.load({base: 'lite_mobilenet_v2'}).then(m => model = m);
-  return modelP;
+async function startCam() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: facing}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false});
+  vid.srcObject = stream; await vid.play();
 }
 
-async function startCam(){
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = await navigator.mediaDevices.getUserMedia({
-    video: {facingMode: {ideal: facing}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false
-  });
-  vid.srcObject = stream;
-  await vid.play();
+// ---------- level (gyro)
+function onMotion(e) {
+  const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
+  const n = Math.hypot(g.x, g.y, g.z); if (!n || Math.abs(g.z) / n > 0.8) { roll = null; return; } // phone lying flat
+  const s = g.y < 0 ? 1 : -1;                              // iOS reports gravity as -y when upright, Android +y
+  const a = Math.atan2(-s * g.x, -s * g.y) * 180 / Math.PI;  // + = phone turned clockwise
+  roll = a; rollS = rollS + (a - rollS) * 0.25;
 }
 
 $('#go').onclick = async () => {
-  const go = $('#go'), err = $('#err');
-  err.textContent = '';
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-    err.textContent = 'This browser can’t open the camera here. Open the page over https (your GitHub Pages link).';
-    return;
-  }
+  const go = $('#go'), err = $('#err'); err.textContent = '';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { err.textContent = 'This browser can’t open the camera here. Open your GitHub Pages link (https).'; return; }
+  try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) {}
+  addEventListener('devicemotion', onMotion);
   go.disabled = true; go.textContent = 'Opening camera…';
-  try {
-    await startCam();
-  } catch (e){
+  try { await startCam(); }
+  catch (e) {
     go.disabled = false; go.textContent = 'Try again';
-    err.textContent = e && e.name === 'NotAllowedError'
-      ? 'Camera access was blocked. Allow it in your browser settings, then try again.'
-      : 'Couldn’t open the camera (' + (e && e.name || 'error') + ').';
+    err.textContent = e && e.name === 'NotAllowedError' ? 'Camera access was blocked. Allow it in your browser settings, then try again.' : 'Couldn’t open the camera (' + (e && e.name || 'error') + ').';
     return;
   }
   $('#start').style.display = 'none';
-  setHint('Loading the shot finder…');
-  loadModel().catch(() => setHint('Couldn’t load the shot finder — check your connection'));
-  if (!running){ running = true; requestAnimationFrame(frame); }
+  if (!running) { running = true; requestAnimationFrame(frame); detectLoop(); }
 };
-// start downloading the model while the intro screen is up
-if (window.cocoSsd) loadModel().catch(() => {});
 
-function calcSrc(){
-  const vw = vid.videoWidth, vh = vid.videoHeight;
-  if (!vw || !vh) return false;
+// ---------- geometry
+function calcSrc() {
+  const vw = vid.videoWidth, vh = vid.videoHeight; if (!vw || !vh) return false;
   const s = Math.max(W / vw, H / vh) * zoom, w = W / s, h = H / s;
-  src = {x: (vw - w) / 2, y: (vh - h) / 2, w, h, s};
-  return true;
+  src = {x: (vw - w) / 2, y: (vh - h) / 2, w, h, s}; return true;
 }
-function toScr(b){
-  let x = (b[0] - src.x) * src.s;
-  const y = (b[1] - src.y) * src.s, w = b[2] * src.s, h = b[3] * src.s;
-  if (mirror()) x = W - (x + w);
-  return {x, y, w, h};
-}
-function iou(a, b){
-  const x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
-  const x2 = Math.min(a[0] + a[2], b[0] + b[2]), y2 = Math.min(a[1] + a[3], b[1] + b[3]);
-  const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
-  return i / (a[2] * a[3] + b[2] * b[3] - i || 1);
-}
-function visible(d){
-  const [x, y, w, h] = d.bbox, mx = x + w / 2, my = y + h / 2;
-  return mx > src.x && mx < src.x + src.w && my > src.y && my < src.y + src.h;
-}
+const sx = x => (mirror() ? 1 - x : x) * W, sy = y => y * H;
+function toScr(b) { const x0 = sx(b.x0), x1 = sx(b.x1); return {x: Math.min(x0, x1), y: sy(b.y0), w: Math.abs(x1 - x0), h: sy(b.y1) - sy(b.y0)}; }
 
-async function detect(){
-  if (!model || busy || vid.readyState < 2 || document.hidden) return;
-  busy = true;
-  try { dets = await model.detect(vid, 12, 0.45); pick(); } catch (e) {}
-  busy = false;
-}
-
-function pick(){
-  const vis = dets.filter(visible);
-  if (locked){
-    let best = null, bi = 0;
-    for (const d of vis){ if (d.class !== locked.class) continue; const v = iou(d.bbox, locked.bbox); if (v > bi){ bi = v; best = d; } }
-    if (best && bi > 0.08){ locked = {class: best.class, bbox: best.bbox}; subj = locked; lost = 0; return; }
-    if (++lost > 10){ locked = null; toast('Lost it — back to auto'); updateMode(); }
-    else return;
+// ---------- perception loop: detect every frame it can, search for the best shot a couple of times a second
+async function detectLoop() {
+  let n = 0;
+  while (running) {
+    if (!modelsReady || document.hidden || vid.readyState < 2 || $('#sheet').classList.contains('on')) { await new Promise(r => setTimeout(r, 120)); continue; }
+    const s = {...src}, t0 = performance.now();
+    try {
+      const d = await T.detect(vid, s.x, s.y, s.w, s.h, 0.3);
+      live = tracker.update(d);
+      stats.det = stats.det * .8 + (performance.now() - t0) * .2;
+      if (++n % 2 === 0 || !sal) sal = T.saliency(vid, s.x, s.y, s.w, s.h);
+      pickSubject();
+      if (!searching && performance.now() - lastSearch > 450) { searching = true; runSearch(s).finally(() => { searching = false; }); }
+    } catch (e) { console.warn(e); await new Promise(r => setTimeout(r, 300)); }
+    await new Promise(r => setTimeout(r, 0));
   }
-  const area = src.w * src.h;
+}
+function pickSubject() {
+  if (locked) {
+    const t = tracker.t.find(t => t.id === locked);
+    if (!t || t.miss > 6) { locked = null; toast('Lost it — back to auto'); updateMode(); } else { subjId = locked; return; }
+  }
   let best = null, bs = 0;
-  for (const d of vis){
-    const a = d.bbox[2] * d.bbox[3] / area;
-    const sz = a < 0.004 ? 0 : a < 0.02 ? a / 0.02 : a < 0.3 ? 1 : Math.max(0, 1 - (a - 0.3) * 2);
-    let sc = d.score * sz;
-    if (subj && d.class === subj.class && iou(d.bbox, subj.bbox) > 0.25) sc *= 1.4; // stay on the same thing
-    if (sc > bs){ bs = sc; best = d; }
+  for (const t of live) {
+    const a = (t.x1 - t.x0) * (t.y1 - t.y0); if (a < .004) continue;
+    let s = t.conf * Math.min(a, .3) / .3 * (a > .7 ? .5 : 1);
+    if (t.id === subjId) s *= 1.5;
+    if (s > bs) { bs = s; best = t; }
   }
-  if (best){ subj = {class: best.class, bbox: best.bbox}; miss = 0; }
-  else if (++miss > 6){ subj = null; sb = null; }
+  subjId = best ? best.id : null;
+}
+async function runSearch(s) {
+  if (!sal) return;
+  const t0 = performance.now();
+  const dets = subjFirst(live);
+  const top = await T.search(vid, s.x, s.y, s.w, s.h, dets, sal, {});
+  lastSearch = performance.now(); stats.search = stats.search * .7 + (lastSearch - t0) * .3;
+  const b = top[0]; if (!b) return;
+  const now = performance.now();
+  curScore = b.total; curNima = b.nima; hist.push([now, b.total]); hist = hist.filter(h => now - h[0] < 8000);
+  // remember the best view seen in the last ~10 s (older ones slowly lose priority)
+  const eff = v => v.score - (now - v.t) / 1000 * 0.12;
+  if (!bestSeen || b.total > eff(bestSeen)) {
+    const c = document.createElement('canvas'); c.width = Math.round(s.w); c.height = Math.round(s.h);
+    const g = c.getContext('2d'); if (mirror()) { g.translate(c.width, 0); g.scale(-1, 1); }
+    g.drawImage(vid, s.x, s.y, s.w, s.h, 0, 0, c.width, c.height);
+    bestSeen = {t: now, score: b.total, r: b.r, c, roll: roll == null ? 0 : rollS};
+    showBest();
+  }
+  if (!sug) { sug = {r: b.r, total: b.total}; return; }
+  const same = top.find(t => T.iouR(t.r, sug.r) > 0.7);
+  if (T.iouR(b.r, sug.r) > 0.7) { sug = {r: b.r, total: b.total}; pend = null; return; }
+  // only jump to a different framing if it's clearly better twice in a row
+  const margin = b.total - (same ? same.total : -1e9);
+  if (margin > 0.5) {
+    if (pend && T.iouR(pend, b.r) > 0.6) { if (++pendN >= 2) { sug = {r: b.r, total: b.total}; pend = null; } }
+    else { pend = b.r; pendN = 1; }
+  } else if (same) sug = {r: same.r, total: same.total};
+}
+function showBest() {
+  const el = $('#best'), k = 120 / Math.max(bestSeen.c.width, bestSeen.c.height), t = document.createElement('canvas');
+  t.width = bestSeen.c.width * k; t.height = bestSeen.c.height * k; t.getContext('2d').drawImage(bestSeen.c, 0, 0, t.width, t.height);
+  el.style.backgroundImage = `url(${t.toDataURL('image/jpeg', .6)})`; el.style.visibility = 'visible';
+}
+function recentRank() { // where the current view ranks among what you've pointed at in the last 8 s (1 = best)
+  if (curScore == null || hist.length < 6) return 1;
+  return hist.filter(h => h[1] <= curScore).length / hist.length;
+}
+function subjFirst(ts) {
+  const a = ts.slice().sort((p, q) => (q.id === subjId) - (p.id === subjId) || q.conf - p.conf);
+  return a.map(t => ({x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, conf: t.conf, cls: t.cls, id: t.id}));
 }
 
-function lerpBox(a, b, k){ return a ? {x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, w: a.w + (b.w - a.w) * k, h: a.h + (b.h - a.h) * k} : b; }
-
-function rr(x, y, w, h, r){
-  r = Math.min(r, w / 2, h / 2);
-  cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r);
-  cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath();
+// ---------- drawing
+function rr(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r); cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath(); }
+function brackets(x, y, w, h, L, col) {
+  cx.strokeStyle = col; cx.lineWidth = 4; cx.lineCap = 'round'; cx.beginPath();
+  for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
+    cx.moveTo(px + dx * L, py); cx.lineTo(px, py); cx.lineTo(px, py + dy * L);
+  }
+  cx.stroke();
 }
-
-function frame(t){
+let lastT = 0;
+function frame(t) {
   requestAnimationFrame(frame);
+  stats.fps = stats.fps * .9 + (1000 / Math.max(1, t - lastT)) * .1; lastT = t;
   if (!calcSrc()) return;
-  if (t - lastDet > 130){ lastDet = t; detect(); }
-
   cx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (mirror()){ cx.save(); cx.translate(W, 0); cx.scale(-1, 1); }
+  if (mirror()) { cx.save(); cx.translate(W, 0); cx.scale(-1, 1); }
   cx.drawImage(vid, src.x, src.y, src.w, src.h, 0, 0, W, H);
   if (mirror()) cx.restore();
 
-  if (grid){
-    cx.strokeStyle = 'rgba(255,255,255,.38)'; cx.lineWidth = 1; cx.beginPath();
-    for (const f of [1/3, 2/3]){ cx.moveTo(W * f, 0); cx.lineTo(W * f, H); cx.moveTo(0, H * f); cx.lineTo(W, H * f); }
+  if (grid) {
+    cx.strokeStyle = 'rgba(255,255,255,.3)'; cx.lineWidth = 1; cx.beginPath();
+    for (const f of [1 / 3, 2 / 3]) { cx.moveTo(W * f, 0); cx.lineTo(W * f, H); cx.moveTo(0, H * f); cx.lineTo(W, H * f); }
     cx.stroke();
   }
-
-  // other things it found (tap one to lock on)
-  others = [];
-  for (const d of dets){
-    if (!visible(d) || (subj && d.bbox === subj.bbox)) continue;
-    const r = toScr(d.bbox); others.push({r, d});
-    cx.strokeStyle = 'rgba(255,255,255,.45)'; cx.lineWidth = 1.5; rr(r.x, r.y, r.w, r.h, 10); cx.stroke();
-    cx.fillStyle = 'rgba(255,255,255,.8)'; cx.font = '600 11px Inter,system-ui,sans-serif';
-    cx.fillText(d.class, r.x + 6, Math.max(12, r.y - 6));
+  // level line
+  if (roll != null) {
+    const lv = Math.abs(rollS) < 1.2, a = -rollS * Math.PI / 180, L = Math.min(W, H) * .22;
+    cx.save(); cx.translate(W / 2, H / 2); cx.rotate(a);
+    cx.strokeStyle = lv ? 'rgba(48,227,122,.95)' : 'rgba(255,255,255,.85)'; cx.lineWidth = 2;
+    cx.beginPath(); cx.moveTo(-L, 0); cx.lineTo(-14, 0); cx.moveTo(14, 0); cx.lineTo(L, 0); cx.stroke(); cx.restore();
+    if (!lv) { cx.strokeStyle = 'rgba(255,255,255,.35)'; cx.beginPath(); cx.moveTo(W / 2 - L, H / 2); cx.lineTo(W / 2 - L * .6, H / 2); cx.moveTo(W / 2 + L * .6, H / 2); cx.lineTo(W / 2 + L, H / 2); cx.stroke(); }
   }
-
-  if (!model){ setHint('Loading the shot finder…'); shutter.classList.remove('good'); return; }
-  if (!subj){ setHint('Looking for a subject…'); shutter.classList.remove('good'); wasGood = false; return; }
-
-  const tr = toScr(subj.bbox);
-  sb = lerpBox(sb, tr, 0.35);
-  const c = {x: sb.x + sb.w / 2, y: sb.y + sb.h / 2};
-  const pts = [[W/3, H/3], [2*W/3, H/3], [W/3, 2*H/3], [2*W/3, 2*H/3]];
-  let p = pts[0], pd = 1e9;
-  for (const q of pts){ const d = Math.hypot(q[0] - c.x, q[1] - c.y); if (d < pd){ pd = d; p = q; } }
-  const good = pd / Math.min(W, H) < 0.055;
-  const col = good ? '#30e37a' : '#ffd60a';
-
-  // dashed guide line from subject to its spot
-  if (!good){
-    cx.setLineDash([6, 7]); cx.strokeStyle = col; cx.lineWidth = 2;
-    cx.beginPath(); cx.moveTo(c.x, c.y); cx.lineTo(p[0], p[1]); cx.stroke(); cx.setLineDash([]);
+  // other objects (tap to lock)
+  for (const d of live) {
+    if (d.id === subjId) continue;
+    const r = toScr(d); cx.strokeStyle = 'rgba(255,255,255,.4)'; cx.lineWidth = 1.5; rr(r.x, r.y, r.w, r.h, 10); cx.stroke();
   }
-  // crosshair on the thirds point
-  cx.strokeStyle = col; cx.lineWidth = 2.5; cx.lineCap = 'round'; cx.beginPath();
-  cx.moveTo(p[0] - 10, p[1]); cx.lineTo(p[0] + 10, p[1]); cx.moveTo(p[0], p[1] - 10); cx.lineTo(p[0], p[1] + 10); cx.stroke();
-  // subject box
-  cx.lineWidth = 3; cx.strokeStyle = col; rr(sb.x, sb.y, sb.w, sb.h, 14); cx.stroke();
-  cx.fillStyle = col; cx.beginPath(); cx.arc(c.x, c.y, 4, 0, 7); cx.fill();
-  // label
-  cx.font = '700 12px Inter,system-ui,sans-serif';
-  const lab = (locked ? '● ' : '') + subj.class, lw = cx.measureText(lab).width + 14;
-  const ly = sb.y - 26 < 4 ? sb.y + sb.h + 6 : sb.y - 26;
-  cx.fillStyle = col; rr(sb.x, ly, lw, 20, 10); cx.fill();
-  cx.fillStyle = '#111'; cx.fillText(lab, sb.x + 7, ly + 14);
-
-  if (good){
-    setHint('That’s the shot — take it', 'good'); shutter.classList.add('good');
-    if (!wasGood && navigator.vibrate) navigator.vibrate(18);
-    wasGood = true;
-  } else {
-    wasGood = false; shutter.classList.remove('good');
-    const dx = p[0] - c.x, dy = p[1] - c.y, m = Math.min(W, H) * 0.04;
-    // subject needs to move right on screen -> turn the camera left (flipped for selfie view)
-    let hx = Math.abs(dx) > m ? ((dx > 0) !== mirror() ? 'Pan left ←' : 'Pan right →') : '';
-    let vy = Math.abs(dy) > m ? (dy > 0 ? 'Tilt up ↑' : 'Tilt down ↓') : '';
-    const parts = Math.abs(dx) >= Math.abs(dy) ? [hx, vy] : [vy, hx];
-    setHint(parts.filter(Boolean).join('  ·  ') || 'Almost…', 'go');
+  // suggested framing: animate toward the latest best shot
+  if (sug) {
+    const r = sug.r;
+    sugDraw = sugDraw ? sugDraw.map((v, i) => v + (r[i] - v) * .18) : r.slice();
   }
+  const subj = live.find(d => d.id === subjId);
+  if (!modelsReady) { setHint(modelErr ? 'AI didn’t load — tap to retry' : 'Loading the shot finder…'); shutter.classList.remove('good'); return; }
+
+  let good = false;
+  if (sugDraw) {
+    const [a, b, c, d] = sugDraw, s = c - a, mx = (a + c) / 2, my = (b + d) / 2;
+    const framed = s > .95 && Math.abs(mx - .5) < .03 && Math.abs(my - .5) < .03 && (roll == null || Math.abs(rollS) < 2);
+    good = framed && recentRank() >= .8 && curNima >= 4.4;
+    const col = good ? '#30e37a' : '#ffd60a';
+    if (s < .985) {
+      const x0 = sx(mirror() ? c : a), y0 = sy(b), w = Math.abs(sx(c) - sx(a)), h = sy(d) - y0;
+      cx.fillStyle = 'rgba(0,0,0,.32)'; cx.beginPath(); cx.rect(0, 0, W, H); cx.rect(x0, y0, w, h); cx.fill('evenodd');
+      brackets(x0, y0, w, h, Math.min(w, h) * .12, col);
+    } else brackets(10, 10, W - 20, H - 20, 34, col);
+    // hint: how to move so the best shot fills the screen
+    if (good) setHint('That’s the shot — take it', 'good');
+    else if (framed) setHint(curNima < 4.4 ? 'Keep looking for a subject' : 'Keep scanning ↔', 'go');
+    else {
+      const dx = (mx - .5) * (mirror() ? -1 : 1), dy = my - .5, parts = [];
+      if (Math.abs(dx) > .03) parts.push([Math.abs(dx), dx > 0 ? 'Pan right →' : 'Pan left ←']);
+      if (Math.abs(dy) > .03) parts.push([Math.abs(dy), dy > 0 ? 'Tilt down ↓' : 'Tilt up ↑']);
+      if (s < .95) parts.push([(1 - s) * .6, 'Step closer']);
+      if (roll != null && Math.abs(rollS) > 2) parts.push([Math.abs(rollS) / 40, 'Level it']);
+      parts.sort((p, q) => q[0] - p[0]);
+      setHint(parts.slice(0, 2).map(p => p[1]).join(' · ') || 'Almost…', 'go');
+    }
+  } else setHint(live.length ? 'Finding the best shot…' : 'Scanning…');
+  if (good && !wasGood && navigator.vibrate) navigator.vibrate(15);
+  wasGood = good; shutter.classList.toggle('good', good);
+
+  // main subject
+  if (subj) {
+    const r = toScr(subj), col = '#ffd60a';
+    cx.lineWidth = 2.5; cx.strokeStyle = col; rr(r.x, r.y, r.w, r.h, 12); cx.stroke();
+    cx.font = '700 12px Inter,system-ui,sans-serif';
+    const lab = (locked ? '● ' : '') + T.CLS[subj.cls], lw = cx.measureText(lab).width + 14, ly = r.y - 26 < 70 ? Math.min(r.y + r.h + 6, H - 220) : r.y - 26;
+    cx.fillStyle = col; rr(r.x, ly, lw, 20, 10); cx.fill(); cx.fillStyle = '#111'; cx.fillText(lab, r.x + 7, ly + 14);
+  }
+  if (DEBUG) dbg.textContent = `${T.ep} fps ${stats.fps.toFixed(0)}\ndetect ${stats.det.toFixed(0)}ms search ${stats.search.toFixed(0)}ms\nobjs ${live.length} roll ${roll == null ? '-' : rollS.toFixed(1)}\nyolo ${T.tYolo && T.tYolo.toFixed(0)} nima ${T.tNima && T.tNima.toFixed(0)}`;
 }
+hint.onclick = () => { if (modelErr) location.reload(); };
 
 // tap a box to lock onto it, tap empty space to go back to auto
 cv.addEventListener('click', e => {
   const x = e.clientX, y = e.clientY;
-  const hit = others.find(o => x >= o.r.x && x <= o.r.x + o.r.w && y >= o.r.y && y <= o.r.y + o.r.h);
-  if (hit){ locked = {class: hit.d.class, bbox: hit.d.bbox}; subj = locked; lost = 0; sb = null; toast('Locked on ' + hit.d.class); }
-  else if (subj && sb && x >= sb.x && x <= sb.x + sb.w && y >= sb.y && y <= sb.y + sb.h){
-    if (!locked){ locked = {...subj}; lost = 0; toast('Locked on ' + subj.class); }
-  }
-  else if (locked){ locked = null; toast('Auto mode'); }
+  const hit = live.slice().sort((a, b) => (a.x1 - a.x0) * (a.y1 - a.y0) - (b.x1 - b.x0) * (b.y1 - b.y0))
+    .find(d => { const r = toScr(d); return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; });
+  if (hit) { locked = hit.id; subjId = hit.id; sug = null; toast('Framing around the ' + T.CLS[hit.cls]); }
+  else if (locked) { locked = null; toast('Auto mode'); }
   updateMode();
 });
-function updateMode(){ modeBtn.textContent = locked ? 'Locked: ' + locked.class : 'Auto'; }
-modeBtn.onclick = () => { if (locked){ locked = null; toast('Auto mode'); } else toast('Tap a box to lock onto it'); updateMode(); };
+function updateMode() { const t = locked && tracker.t.find(t => t.id === locked); modeBtn.textContent = t ? 'Locked: ' + T.CLS[t.cls] : 'Auto'; }
+modeBtn.onclick = () => { if (locked) { locked = null; toast('Auto mode'); } else toast('Tap something to frame around it'); updateMode(); };
 
-// best crop that puts the subject on a thirds point
-function reframe(IW, IH, b){
-  const mx = b[0] + b[2] / 2, my = b[1] + b[3] / 2, rx = mx / IW, ry = my / IH;
-  const near = [[1/3,1/3],[2/3,1/3],[1/3,2/3],[2/3,2/3]].some(([a, c]) => Math.hypot(a - rx, c - ry) < 0.04);
-  if (near) return null;
-  for (let s = 0.95; s >= 0.45; s -= 0.025){
-    const w = IW * s, h = IH * s; let best = null, bd = 1e9;
-    for (const tx of [1/3, 2/3]) for (const ty of [1/3, 2/3]){
-      const x = mx - tx * w, y = my - ty * h;
-      if (x < 0 || y < 0 || x + w > IW || y + h > IH) continue;
-      if (b[0] < x || b[1] < y || b[0] + b[2] > x + w || b[1] + b[3] > y + h) continue;
-      const d = Math.hypot(tx - rx, ty - ry);
-      if (d < bd){ bd = d; best = {x, y, w, h}; }
-    }
-    if (best) return best;
-  }
-  return null;
+// ---------- capture: straighten, re-search at full quality, crop, grade
+function straighten(c, deg) {
+  const a = deg * Math.PI / 180, w = c.width, h = c.height;
+  const k = 1 / (Math.cos(Math.abs(a)) + Math.max(w / h, h / w) * Math.sin(Math.abs(a)));
+  const o = document.createElement('canvas'); o.width = Math.round(w * k); o.height = Math.round(h * k);
+  const g = o.getContext('2d'); g.translate(o.width / 2, o.height / 2); g.rotate(a); g.drawImage(c, -w / 2, -h / 2);
+  return o;
 }
-
+function sub(c, r) {
+  const o = document.createElement('canvas'), x = Math.round(r[0] * c.width), y = Math.round(r[1] * c.height);
+  o.width = Math.round((r[2] - r[0]) * c.width); o.height = Math.round((r[3] - r[1]) * c.height);
+  o.getContext('2d').drawImage(c, x, y, o.width, o.height, 0, 0, o.width, o.height); return o;
+}
 shutter.onclick = () => {
-  if (!vid.videoWidth) return;
-  const c = document.createElement('canvas');
-  c.width = Math.round(src.w); c.height = Math.round(src.h);
-  const g = c.getContext('2d');
-  if (mirror()){ g.translate(c.width, 0); g.scale(-1, 1); }
+  if (!vid.videoWidth || shutter.classList.contains('busy')) return;
+  const c = document.createElement('canvas'); c.width = Math.round(src.w); c.height = Math.round(src.h);
+  const g = c.getContext('2d'); if (mirror()) { g.translate(c.width, 0); g.scale(-1, 1); }
   g.drawImage(vid, src.x, src.y, src.w, src.h, 0, 0, c.width, c.height);
-  const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = '.8';
-  requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = '0'; });
-
-  let crop = null;
-  if (subj){
-    const b = [subj.bbox[0] - src.x, subj.bbox[1] - src.y, subj.bbox[2], subj.bbox[3]];
-    if (mirror()) b[0] = c.width - (b[0] + b[2]);
-    crop = reframe(c.width, c.height, b);
-  }
-  let rc = null;
-  if (crop){
-    rc = document.createElement('canvas'); rc.width = Math.round(crop.w); rc.height = Math.round(crop.h);
-    rc.getContext('2d').drawImage(c, crop.x, crop.y, crop.w, crop.h, 0, 0, rc.width, rc.height);
-  }
-  shot = {o: c, r: rc, wasGood, had: !!subj};
-  const th = $('#thumb'); th.style.backgroundImage = `url(${c.toDataURL('image/jpeg', .6)})`; th.style.visibility = 'visible';
-  openSheet(rc ? 'r' : 'o');
+  const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = '.8'; requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = '0'; });
+  process(c, roll == null ? 0 : rollS);
 };
-
-function showView(v){
-  view = v;
-  $('#segO').classList.toggle('on', v === 'o'); $('#segR').classList.toggle('on', v === 'r');
-  $('#pimg').src = (v === 'r' ? shot.r : shot.o).toDataURL('image/jpeg', .9);
-  $('#pnote').textContent = v === 'r'
-    ? 'Cropped so the ' + (subj ? subj.class : 'subject') + ' sits on a thirds line'
-    : (shot.r ? 'As you took it' : shot.wasGood ? 'Already framed on the thirds — nice' : shot.had ? 'No better crop found for this one' : 'No subject found in this one');
+$('#best').onclick = () => { if (bestSeen && !shutter.classList.contains('busy')) process(bestSeen.c, bestSeen.roll); };
+async function process(c, rl) {
+  shutter.classList.add('busy');
+  const straightened = Math.abs(rl) > .6 && Math.abs(rl) < 12;
+  if (straightened) c = straighten(c, rl);
+  let best = [0, 0, 1, 1], info = '';
+  if (modelsReady) {
+    try {
+      const k = Math.min(1, 720 / Math.max(c.width, c.height)), sm = document.createElement('canvas');
+      sm.width = Math.round(c.width * k); sm.height = Math.round(c.height * k); sm.getContext('2d').drawImage(c, 0, 0, sm.width, sm.height);
+      const d = await T.detect(sm, 0, 0, sm.width, sm.height, 0.3), S = T.saliency(sm, 0, 0, sm.width, sm.height);
+      const lockT = locked && tracker.t.find(t => t.id === locked);
+      if (lockT) d.sort((p, q) => T.iou(q, lockT) - T.iou(p, lockT));
+      const top = await T.search(sm, 0, 0, sm.width, sm.height, d, S, {fine: true});
+      if (top[0]) best = top[0].r;
+    } catch (e) { console.warn(e); }
+  }
+  const s = best[2] - best[0];
+  info = (s < .99 ? `Cropped to the best ${Math.round(s * 100)}% of the frame` : 'Kept the full frame — it was already the best shot') + (straightened ? ` · straightened ${Math.abs(rl).toFixed(1)}°` : '');
+  shot = {full: c, best: s < .99 ? sub(c, best) : c, info, cache: {}};
+  look = 'natural'; view = 'b';
+  const th = $('#thumb'); th.style.backgroundImage = `url(${shot.best.toDataURL('image/jpeg', .5)})`; th.style.visibility = 'visible';
+  shutter.classList.remove('busy');
+  openSheet();
 }
-function openSheet(v){ $('#segR').disabled = !shot.r; showView(v); $('#sheet').classList.add('on'); }
-function closeSheet(){ $('#sheet').classList.remove('on'); }
-$('#segO').onclick = () => showView('o');
-$('#segR').onclick = () => shot.r && showView('r');
+const LOOKS = [['natural', 'Natural'], ['vivid', 'Vivid'], ['warm', 'Warm'], ['mono', 'Mono'], ['none', 'Original']];
+$('#looks').innerHTML = LOOKS.map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
+$('#looks').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { look = b.dataset.k; render(); } });
+function render() {
+  const base = view === 'b' ? shot.best : shot.full, key = view + look;
+  if (!shot.cache[key]) shot.cache[key] = T.grade(base, look);
+  shot.out = shot.cache[key];
+  $('#pimg').src = shot.out.toDataURL('image/jpeg', .9);
+  $('#segB').classList.toggle('on', view === 'b'); $('#segO').classList.toggle('on', view === 'o');
+  document.querySelectorAll('#looks button').forEach(b => b.classList.toggle('on', b.dataset.k === look));
+  $('#pnote').textContent = view === 'b' ? shot.info : 'The whole frame, as the camera saw it';
+}
+function openSheet() { $('#sheet').classList.add('on'); render(); }
+function closeSheet() { $('#sheet').classList.remove('on'); }
+$('#segB').onclick = () => { view = 'b'; render(); };
+$('#segO').onclick = () => { view = 'o'; render(); };
 $('#close').onclick = closeSheet; $('#retake').onclick = closeSheet;
-$('#thumb').onclick = () => shot && openSheet(view === 'r' && shot.r ? 'r' : 'o');
-
+$('#thumb').onclick = () => shot && openSheet();
 $('#save').onclick = async () => {
-  const c = view === 'r' && shot.r ? shot.r : shot.o;
-  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .92));
+  const blob = await new Promise(r => shot.out.toBlob(r, 'image/jpeg', .93));
   const file = new File([blob], 'thirds-' + Date.now() + '.jpg', {type: 'image/jpeg'});
-  if (navigator.canShare && navigator.canShare({files: [file]})){
-    try { await navigator.share({files: [file]}); return; }
-    catch (e){ if (e.name === 'AbortError') return; }
+  if (navigator.canShare && navigator.canShare({files: [file]})) {
+    try { await navigator.share({files: [file]}); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast('Saved');
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Saved');
 };
-
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && stream && vid.paused) vid.play().catch(() => {});
-});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && stream && vid.paused) vid.play().catch(() => {}); });
+// test hook: lets an automated test drive the app with a video file instead of a camera
+window.__thirds = {useVideo: async url => { vid.srcObject = null; vid.src = url; vid.loop = true; await vid.play(); $('#start').style.display = 'none'; if (!running) { running = true; requestAnimationFrame(frame); detectLoop(); } }, state: () => ({modelsReady, ep: T.ep, live: live.length, sug: sug && sug.r, hint: hint.textContent, stats})};
 }
 </script>
 </body>
