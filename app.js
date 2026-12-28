@@ -10,8 +10,8 @@ const set = {ar: store.get('ar', '3:4'), timer: 0, grid: store.get('grid', true)
 
 // ---------- staying alive: keep the screen on, notice when iOS kills the page, come straight back
 let awake = null; async function keepAwake() { try { if (navigator.wakeLock && running && !document.hidden && (!awake || awake.released)) awake = await navigator.wakeLock.request('screen'); } catch (e) {} }
-const life = store.get('life', null), bornAt = Date.now(), resume = !!(life && life.on && Date.now() - life.t < 15 * 60e3), crashed = resume && !life.bg; let lite = store.get('lite', 0);
-if (resume) { const log = store.get('log', []); log.push({at: life.t, s: Math.round((life.t - life.t0) / 1000), m: life.m, ep: life.ep, bg: life.bg, lite}); store.set('log', log.slice(-6)); if (crashed) store.set('lite', lite = Math.min(2, lite + 1)); }
+const life = store.get('life', null), bornAt = Date.now(), resume = !!(life && life.on && Date.now() - life.t < 15 * 60e3), VER = 4, fresh = store.get('ver', 0) !== VER, crashed = resume && !life.bg && !fresh; if (fresh) { store.set('ver', VER); store.set('lite', 0); store.set('log', []); } let lite = store.get('lite', 0);
+if (resume && !fresh) { const log = store.get('log', []); log.push({at: life.t, s: Math.round((life.t - life.t0) / 1000), m: life.m, ep: life.ep, bg: life.bg, lite, v: VER}); store.set('log', log.slice(-6)); if (crashed) store.set('lite', lite = Math.min(2, lite + 1)); }
 const beat = () => { if (running) store.set('life', {on: 1, t: Date.now(), t0: bornAt, m: mode, ep: winfo.ep, bg: document.hidden ? 1 : 0}); }; setInterval(beat, 2000); setTimeout(() => { if (running && lite) store.set('lite', lite - 1); }, 6 * 60e3);
 const kill = (...c) => { for (const x of c) if (x && x.getContext) { x.width = x.height = 0; } else if (x && x.close) x.close(); }; // give canvas memory back now, not whenever
 // ---------- worker
@@ -20,8 +20,12 @@ function bootWorker() {
   try { W = new Worker('worker.js'); } catch (e) { return $('#stat').textContent = 'This browser can’t run the shot finder.'; }
   W.onerror = e => { $('#stat').textContent = 'The shot finder didn’t load. Check your connection and reopen.'; };
   W.onmessage = e => { const m = e.data; if (m.t === 'progress') $('#stat').textContent = `Loading the shot finder, ${Math.round(m.v * 100)}%`; else if (m.t === 'ready') { ready = true; winfo = m; $('#stat').textContent = 'Shot finder ready'; words(); } else if (m.t === 'fail') { $('#stat').textContent = 'The shot finder didn’t load: ' + m.err; } else if (m.t === 'res') { const p = wait.get(m.id); wait.delete(m.id); if (p) m.err ? p[1](new Error(m.err)) : p[0](m.r); } };
-  W.postMessage({t: 'load', wasm: lite > 1, small: lite > 0});
+  W.postMessage({t: 'load', small: lite > 0});
 }
+// if iOS has closed the page before, the finder only stays in memory while it is working
+const loopy = store.get('log', []).filter(q => !q.bg && Date.now() - q.at < 5 * 60e3).length > 1; let asleep = false;
+function rest() { if (!lite || !W || wait.size) return; W.terminate(); W = null; ready = false; asleep = true; words(); }
+async function wake() { if (asleep) { asleep = false; bootWorker(); } const t = performance.now(); while (!ready && performance.now() - t < 45e3) await sleep(60); return ready; }
 const ask = (m, tr) => new Promise((a, b) => { m.id = ++wid; wait.set(m.id, [a, b]); W.postMessage(m, tr || []); });
 
 // ---------- camera and lenses
@@ -65,8 +69,8 @@ const tk = new Tracker(); let mode = 'idle', plan = null, pick = 0, tgt = null, 
 function stop() { mode = 'idle'; tgt = null; plan = null; tk.on = false; seen = []; ruled = []; whyOn = false; hwJump = null; scanNo++; words(); }
 function words() {
   const f = $('#find'), many = plan && plan.shots.length > 1; $('#next').hidden = !(many && (mode === 'guide' || mode === 'ready')); $('#why').hidden = !(plan && (mode === 'guide' || mode === 'ready')); $('#why').setAttribute('aria-pressed', whyOn); $('#shutter').classList.toggle('ready', mode === 'ready');
-  f.textContent = mode === 'idle' ? 'Find' : mode === 'ready' ? 'Again' : 'Cancel'; f.classList.toggle('alt', mode !== 'idle'); f.disabled = mode === 'idle' && !ready;
-  if (mode === 'idle') put('Point at anything', ready ? 'Tap Find, or draw a frame on the picture' : 'Shot finder is loading. You can still shoot.');
+  f.textContent = mode === 'idle' ? 'Find' : mode === 'ready' ? 'Again' : 'Cancel'; f.classList.toggle('alt', mode !== 'idle'); f.disabled = mode === 'idle' && !(ready || asleep);
+  if (mode === 'idle') put('Point at anything', ready || asleep ? 'Tap Find, or draw a frame on the picture' : 'Shot finder is loading. You can still shoot.');
   else if (mode === 'scan') put('Looking around', seen.length ? seen.length + (seen.length === 1 ? ' thing' : ' things') + ' spotted' : 'Hold steady for a second');
   else if (mode === 'draw') put('Drag to size it', 'Let go and the frame sticks to the scene');
   else if (mode === 'guide') put(tk.lost > 12 ? 'Lost the scene' : dirTxt || 'Almost there', tk.lost > 12 ? 'Swing back, or cancel and scan again' : tgt.sub);
@@ -77,15 +81,16 @@ function aim(r, label, tip, hero) { tgt = {cx: (r[0] + r[2]) / 2, cy: (r[1] + r[
 const scratch = {}; function grabFrame(max) { const R = raw(), k = Math.min(1, max / Math.max(R.w, R.h)), c = scratch[max] || (scratch[max] = FX.canvas(8, 8)), w = Math.round(R.w * k), h = Math.round(R.h * k); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } c.getContext('2d').drawImage(vid, R.x, R.y, R.w, R.h, 0, 0, c.width, c.height); return c; }
 
 async function find() {
-  if (!ready || !raw()) return; const no = ++scanNo; if (zoom > lens.min * 1.05 || lens.hw > lens.min * 1.02) { zoomTo(lens.min, 260); mode = 'scan'; seen = []; scanT0 = performance.now(); words(); await sleep(300); if (lens.can) { await setHw(lens.min, true); await sleep(180); } if (no !== scanNo) return; }
+  if (!(ready || asleep) || !raw()) return; const no = ++scanNo; if (zoom > lens.min * 1.05 || lens.hw > lens.min * 1.02) { zoomTo(lens.min, 260); mode = 'scan'; seen = []; scanT0 = performance.now(); words(); await sleep(300); if (lens.can) { await setHw(lens.min, true); await sleep(180); } if (no !== scanNo) return; }
   mode = 'scan'; plan = null; tgt = null; seen = []; ruled = []; whyOn = false; scanT0 = performance.now(); words();
+  if (!ready) { await wake(); if (no !== scanNo) return; if (!ready) { stop(); toast('The finder didn’t load. Check your connection and try again.', 3000); return; } }
   const c = grabFrame(1920), R = raw(); tk.start(tk.grab(vid, R.x, R.y, R.w, R.h)); let res;
   try {
-    const cl = set.key ? aiScan(grabFrame(1024)).catch(e => { toast(e.message || 'AI scan failed. Using the built-in finder.', 3200); return null; }) : null, im = await createImageBitmap(c); res = await ask({t: 'scan', im, opt: {minS: Math.max(.125, lens.min / zMax()), soft: clamp(lens.min / (lens.max * 1.4), .12, .45), ...(lite ? {tiles: 2} : {})}}, [im]); if (no !== scanNo) return;
+    const cl = set.key ? aiScan(grabFrame(1024)).catch(e => { toast(e.message || 'AI scan failed. Using the built-in finder.', 3200); return null; }) : null, im = await createImageBitmap(c); res = await ask({t: 'scan', im, opt: {minS: Math.max(.125, lens.min / zMax()), soft: clamp(lens.min / (lens.max * 1.4), .12, .45), ...(lite > 1 ? {tiles: 0} : {})}}, [im]); if (no !== scanNo) return;
     seen = res.seen; words(); if (cl) { const a = await Promise.race([cl, sleep(12000).then(() => { toast('AI scan took too long. Using the built-in finder.', 3200); return null; })]); if (no !== scanNo) return; if (a) { res.shots = [...a.shots, ...res.shots].slice(0, 3); if (a.out.length) res.out = a.out; if (a.seen.length) res.seen = a.seen; res.ai = true; } }
   } catch (e) { if (no !== scanNo) return; stop(); toast('Couldn’t scan that. Try again.'); console.warn(e); return; }
   if (!res.shots.length) { stop(); toast('Nothing stands out here. Try another angle.', 2600); return; }
-  seen = res.seen; words(); await sleep(clamp(750 - (performance.now() - scanT0) + 450, 300, 900)); if (no !== scanNo) return; ruled = res.out; plan = res; pick = 0; const s = res.shots[0]; aim(s.r, s.label, s.tip, s.hero); if (DEBUG) console.log(JSON.stringify(res.ms), s.label);
+  setTimeout(rest, 0); seen = res.seen; words(); await sleep(clamp(750 - (performance.now() - scanT0) + 450, 300, 900)); if (no !== scanNo) return; ruled = res.out; plan = res; pick = 0; const s = res.shots[0]; aim(s.r, s.label, s.tip, s.hero); if (DEBUG) console.log(JSON.stringify(res.ms), s.label);
 }
 function choose(i) { pick = i; const s = plan.shots[i]; ruled = i ? [] : plan.out; whyOn = false; zoomTo(lens.min, 240); aim(s.r, s.label, s.tip, s.hero); }
 
@@ -284,6 +289,7 @@ document.addEventListener('visibilitychange', async () => { beat(); if (document
 addEventListener('pagehide', beat);
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (DEBUG) window.__t = {get s() { return {lite,mode, zoom, tgt: tgt && where(), lost: tk.lost, dirTxt, plan, lens}; }};
-bootWorker(); tools(); words(); if (resume) begin(true);
-{ const L = store.get('log', []); if (L.length) { const q = L[L.length - 1]; $('#diag').textContent = `Last interruption: ${new Date(q.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}, after ${q.s}s, ${q.bg ? 'screen locked or app switched' : 'closed by iOS while ' + ({idle: 'idle', scan: 'scanning', guide: 'aiming', ready: 'lined up', zoom: 'zooming'}[q.m] || q.m)}. ${q.ep || 'no AI'}, power level ${3 - lite} of 3.`; } }
+if (loopy) { asleep = true; $('#stat').textContent = 'Shot finder ready'; } else bootWorker(); tools(); words(); if (resume) begin(true);
+$('#diag').textContent = 'Version ' + VER + '. No interruptions.';
+{ const L = store.get('log', []); if (L.length) { const q = L[L.length - 1]; $('#diag').textContent = `Version ${VER}. Last interruption: ${new Date(q.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}, after ${q.s}s, ${q.bg ? 'screen locked or app switched' : 'closed by iOS while ' + ({idle: 'idle', scan: 'scanning', guide: 'aiming', ready: 'lined up', zoom: 'zooming'}[q.m] || q.m)}. ${q.ep || 'no AI'}, power level ${3 - lite} of 3.`; } }
 }

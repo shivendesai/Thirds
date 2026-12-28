@@ -2,7 +2,7 @@
    scan(frame) = list subjects -> find light and horizon -> rule out clutter -> try hundreds of framings -> pick one and say why */
 'use strict';
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-importScripts(ORT + 'ort.webgpu.min.js');
+importScripts(ORT + 'ort.wasm.min.js'); // the plain build on purpose: the WebGPU one sends Safari's compiler into a memory runaway (WebKit bug 304810)
 const DW = 480, DH = 640, NR = 224; let UR = 320, SM = 160;
 let LAB, RK, det, nima, sod, EP = '', tDet = 0, tNima = 0;
 
@@ -12,24 +12,20 @@ async function fetchBuf(url, onp) {
   for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); got += value.length; onp(got); }
   const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
 }
-async function load(only, small) {
+async function load(small) {
   if (small) { UR = 256; SM = 128; } ux = mk(UR, UR)[1]; ubuf = new Float32Array(3 * UR * UR);
-  ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1; ort.env.logLevel = 'error';
-  const got = [0, 0, 0], prog = () => postMessage({t: 'progress', v: Math.min(1, (got[0] + got[1] + got[2]) / 31.4e6)});
-  const [db, nb, ub, rk, lb] = await Promise.all([fetchBuf('detect.onnx', g => { got[0] = g; prog(); }), fetchBuf('nima.onnx', g => { got[1] = g; prog(); }), fetchBuf('subject.onnx', g => { got[2] = g; prog(); }),
-    fetch('ranker.json').then(r => r.json()), fetch('labels.json').then(r => r.json())]);
-  RK = rk.both; LAB = lb;
-  const dz = {images: new ort.Tensor('float32', new Float32Array(3 * DW * DH), [1, 3, DH, DW])}, nz = {x: new ort.Tensor('float32', new Float32Array(4 * 3 * NR * NR), [4, 3, NR, NR])};
-  const tm = async (s, f) => { free(...Object.values(await s.run(f))); const t = performance.now(); free(...Object.values(await s.run(f))); return performance.now() - t; };
-  let best = null; const drop = async b => { for (const x of [b.d, b.n]) try { await x.release(); } catch (e) {} };
-  for (const ep of (navigator.gpu && !only ? ['webgpu', 'wasm'] : ['wasm'])) {
-    if (best && best.a < 450) break; let d = null, n = null; // one copy of the models in memory, never two for long
-    try { const o = {executionProviders: [ep], graphOptimizationLevel: 'all', enableCpuMemArena: false}; d = await ort.InferenceSession.create(db, o); n = await ort.InferenceSession.create(nb, o); const c = {ep, d, n, a: await tm(d, dz), b: await tm(n, nz)}; if (!best || c.a + c.b < best.a + best.b) { if (best) await drop(best); best = c; } else await drop(c); }
-    catch (e) { console.warn('backend', ep, e && e.message); if (d) try { await d.release(); } catch (x) {} if (n) try { await n.release(); } catch (x) {} }
-  }
-  free(dz.images, nz.x);
-  if (!best) throw new Error('no AI backend on this browser');
-  det = best.d; nima = best.n; sod = await ort.InferenceSession.create(ub, {executionProviders: [best.ep], graphOptimizationLevel: 'all', enableCpuMemArena: false}); const uz = {x: new ort.Tensor('float32', new Float32Array(3 * UR * UR), [1, 3, UR, UR])}; await tm(sod, uz); free(uz.x); EP = best.ep; tDet = best.a; tNima = best.b;
+  ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error'; EP = 'wasm';
+  const got = [0, 0, 0], prog = () => postMessage({t: 'progress', v: Math.min(1, (got[0] + got[1] + got[2]) / 31.5e6)}), js = u => fetch(u).then(r => r.json());
+  // one model at a time, and the download is dropped as soon as its session exists
+  const open = async (url, k, feed, twice) => {
+    let b = await fetchBuf(url, g => { got[k] = g; prog(); }); const s = await ort.InferenceSession.create(b, {executionProviders: ['wasm'], graphOptimizationLevel: 'all', enableCpuMemArena: false}); b = null;
+    const f = feed(), t0 = performance.now(); free(...Object.values(await s.run(f))); let t = performance.now() - t0; if (twice) { const t1 = performance.now(); free(...Object.values(await s.run(f))); t = Math.min(t, performance.now() - t1); } free(...Object.values(f)); return [s, t];
+  };
+  const J = Promise.all([js('ranker.json'), js('labels.json')]), T = (n, d) => ({[n]: new ort.Tensor('float32', new Float32Array(d.reduce((a, b) => a * b)), d)});
+  [det, tDet] = await open('detect.onnx', 0, () => T('images', [1, 3, DH, DW]), true);
+  [nima, tNima] = await open('nima.onnx', 1, () => T('x', [4, 3, NR, NR]));
+  [sod] = await open('subject.onnx', 2, () => T('x', [1, 3, UR, UR]));
+  const [rk, lb] = await J; RK = rk.both; LAB = lb;
   postMessage({t: 'ready', ep: EP, tDet, tNima});
 }
 
@@ -273,7 +269,7 @@ function describe(c, dets, S, heroes) {
 const MEMO = new Map(); // only used by the test bench
 async function tasteMemo(im, rs, S, dets, m) { if (!m) return taste(im, rs, S, dets); const k = r => r.map(v => v.toFixed(3)).join(), need = rs.filter(r => !m.t.has(k(r))); if (need.length) (await taste(im, need, S, dets)).forEach((v, i) => m.t.set(k(need[i]), v)); return rs.map(r => m.t.get(k(r))); }
 async function scan(im, opt) {
-  G = opt.cfg ? {...C0, ...opt.cfg} : C0; const t0 = performance.now(), kc = opt.ck && MEMO.get(opt.ck), tiles = opt.tiles == null ? (tDet < 90 ? 4 : tDet < 180 ? 2 : 0) : opt.tiles;
+  G = opt.cfg ? {...C0, ...opt.cfg} : C0; const t0 = performance.now(), kc = opt.ck && MEMO.get(opt.ck), tiles = opt.tiles == null ? (tDet < 110 ? 4 : tDet < 600 ? 2 : 0) : opt.tiles;
   const dets0 = kc ? kc.d.map(d => ({...d})) : await look(im, tiles), t1 = performance.now(), S = kc ? kc.S : analyse(im, dets0); if (!S.sub) { S.sub = await subjects(im); S.sod = integral(S.sub.m, SM, SM); }
   const subs = S.sub.list, dets = rate(dets0, S), minS = Math.max(.125, opt.minS || .24); S.soft = opt.soft || .16; if (opt.ck && !kc) MEMO.set(opt.ck, {d: dets0.map(d => ({...d})), S, t: new Map()});
   let singles = dets.filter(d => d.kind !== 'clutter' && d.hero > .12).slice(0, 7); const heroes = [...singles, ...groups(dets).slice(0, 3)];
@@ -309,7 +305,7 @@ onmessage = e => {
   const m = e.data;
   queue = queue.then(async () => {
     try {
-      if (m.t === 'load') await load(m.wasm, m.small);
+      if (m.t === 'load') await load(m.small);
       else if (m.t === 'scan') { const r = await scan(m.im, m.opt || {}); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
       else if (m.t === 'detect') { const r = await detect(m.im, m.conf); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
       else if (m.t === 'taste') { const S = analyse(m.im), d = await detect(m.im); postMessage({t: 'res', id: m.id, r: await taste(m.im, m.rects, S, d)}); }
