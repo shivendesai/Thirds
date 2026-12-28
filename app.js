@@ -8,13 +8,19 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), sleep = ms => new Promis
 const RATIOS = {'3:4': 3 / 4, '4:5': 4 / 5, '1:1': 1, '9:16': 9 / 16};
 const set = {ar: store.get('ar', '3:4'), timer: 0, grid: store.get('grid', true), level: store.get('level', true), auto: store.get('auto', false), edit: store.get('edit', true), straight: store.get('straight', true), hires: store.get('hires', true), key: store.get('key', '')};
 
+// ---------- staying alive: keep the screen on, notice when iOS kills the page, come straight back
+let awake = null; async function keepAwake() { try { if (navigator.wakeLock && running && !document.hidden && (!awake || awake.released)) awake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+const life = store.get('life', null), bornAt = Date.now(), resume = !!(life && life.on && Date.now() - life.t < 15 * 60e3), crashed = resume && !life.bg; let lite = store.get('lite', 0);
+if (resume) { const log = store.get('log', []); log.push({at: life.t, s: Math.round((life.t - life.t0) / 1000), m: life.m, ep: life.ep, bg: life.bg, lite}); store.set('log', log.slice(-6)); if (crashed) store.set('lite', lite = Math.min(2, lite + 1)); }
+const beat = () => { if (running) store.set('life', {on: 1, t: Date.now(), t0: bornAt, m: mode, ep: winfo.ep, bg: document.hidden ? 1 : 0}); }; setInterval(beat, 2000); setTimeout(() => { if (running && lite) store.set('lite', lite - 1); }, 6 * 60e3);
+const kill = (...c) => { for (const x of c) if (x && x.getContext) { x.width = x.height = 0; } else if (x && x.close) x.close(); }; // give canvas memory back now, not whenever
 // ---------- worker
 let W = null, ready = false, wid = 0, winfo = {}; const wait = new Map();
 function bootWorker() {
   try { W = new Worker('worker.js'); } catch (e) { return $('#stat').textContent = 'This browser can’t run the shot finder.'; }
   W.onerror = e => { $('#stat').textContent = 'The shot finder didn’t load. Check your connection and reopen.'; };
   W.onmessage = e => { const m = e.data; if (m.t === 'progress') $('#stat').textContent = `Loading the shot finder, ${Math.round(m.v * 100)}%`; else if (m.t === 'ready') { ready = true; winfo = m; $('#stat').textContent = 'Shot finder ready'; words(); } else if (m.t === 'fail') { $('#stat').textContent = 'The shot finder didn’t load: ' + m.err; } else if (m.t === 'res') { const p = wait.get(m.id); wait.delete(m.id); if (p) m.err ? p[1](new Error(m.err)) : p[0](m.r); } };
-  W.postMessage({t: 'load'});
+  W.postMessage({t: 'load', wasm: lite > 1, small: lite > 0});
 }
 const ask = (m, tr) => new Promise((a, b) => { m.id = ++wid; wait.set(m.id, [a, b]); W.postMessage(m, tr || []); });
 
@@ -23,7 +29,7 @@ let stream = null, track = null, facing = 'environment', caps = {}, lens = {base
 let hwWant = 1, hwBusy = false, hwJump = null, hwT = 0;
 async function openCam() {
   if (stream) stream.getTracks().forEach(t => t.stop());
-  const size = {width: {ideal: 1920}, height: {ideal: 1440}}; stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: facing}, ...size}});
+  const size = lite ? {width: {ideal: 1280}, height: {ideal: 960}, frameRate: {ideal: 30, max: 30}} : {width: {ideal: 1920}, height: {ideal: 1440}, frameRate: {ideal: 30, max: 30}}; stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: facing}, ...size}});
   if (facing === 'environment') { // prefer the combined lens on phones that have one: it reaches from ultra-wide to tele
     try { const d = (await navigator.mediaDevices.enumerateDevices()).filter(x => x.kind === 'videoinput'), cur = stream.getVideoTracks()[0].label, best = d.find(x => /triple/i.test(x.label)) || d.find(x => /dual wide/i.test(x.label)); if (best && best.label !== cur) { stream.getTracks().forEach(t => t.stop()); try { stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {deviceId: {exact: best.deviceId}, ...size}}); } catch (e) { stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: facing}, ...size}}); } } } catch (e) {}
   }
@@ -44,7 +50,7 @@ function zoomTo(z, ms = 0) { z = clamp(z, lens.min, zMax()); zTo = z; if (ms) zA
 
 // ---------- layout
 let VW = 0, VH = 0, dpr = 1;
-function layout() { const st = $('#stage').getBoundingClientRect(), r = RATIOS[set.ar]; VW = Math.min(st.width, st.height * r); VH = VW / r; dpr = Math.min(devicePixelRatio || 1, 2.5); view.style.width = VW + 'px'; view.style.height = VH + 'px'; view.width = Math.round(VW * dpr); view.height = Math.round(VH * dpr); drawDial(); }
+function layout() { const st = $('#stage').getBoundingClientRect(), r = RATIOS[set.ar]; VW = Math.min(st.width, st.height * r); VH = VW / r; dpr = Math.min(devicePixelRatio || 1, lite ? 1.5 : 2); view.style.width = VW + 'px'; view.style.height = VH + 'px'; view.width = Math.round(VW * dpr); view.height = Math.round(VH * dpr); drawDial(); }
 addEventListener('resize', () => { layout(); if (cur) paint(); });
 function raw() { const w = vid.videoWidth, h = vid.videoHeight; if (!w || !h) return null; const r = RATIOS[set.ar]; const s = w / h > r ? {w: h * r, h} : {w, h: w / r}; return {x: (w - s.w) / 2, y: (h - s.h) / 2, ...s}; } // biggest crop of the sensor picture in the chosen shape
 const dig = () => Math.max(1, zoom / lens.hw), mir = () => facing === 'user';
@@ -68,14 +74,14 @@ function words() {
   else if (mode === 'ready') put(dirTxt || 'Lined up. Take it.', tgt.sub);
 }
 function aim(r, label, tip, hero) { tgt = {cx: (r[0] + r[2]) / 2, cy: (r[1] + r[3]) / 2, s: r[2] - r[0], label, sub: tip || '', hero, born: performance.now()}; follow = {x: 0, y: 0, t: 0, busy: false}; mode = 'guide'; dirTxt = ''; alignT = 0; words(); }
-function grabFrame(max) { const R = raw(), k = Math.min(1, max / Math.max(R.w, R.h)), c = FX.canvas(R.w * k, R.h * k); c.getContext('2d').drawImage(vid, R.x, R.y, R.w, R.h, 0, 0, c.width, c.height); return c; }
+const scratch = {}; function grabFrame(max) { const R = raw(), k = Math.min(1, max / Math.max(R.w, R.h)), c = scratch[max] || (scratch[max] = FX.canvas(8, 8)), w = Math.round(R.w * k), h = Math.round(R.h * k); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } c.getContext('2d').drawImage(vid, R.x, R.y, R.w, R.h, 0, 0, c.width, c.height); return c; }
 
 async function find() {
   if (!ready || !raw()) return; const no = ++scanNo; if (zoom > lens.min * 1.05 || lens.hw > lens.min * 1.02) { zoomTo(lens.min, 260); mode = 'scan'; seen = []; scanT0 = performance.now(); words(); await sleep(300); if (lens.can) { await setHw(lens.min, true); await sleep(180); } if (no !== scanNo) return; }
   mode = 'scan'; plan = null; tgt = null; seen = []; ruled = []; whyOn = false; scanT0 = performance.now(); words();
-  const c = grabFrame(960), R = raw(); tk.start(tk.grab(vid, R.x, R.y, R.w, R.h)); let res;
+  const c = grabFrame(1920), R = raw(); tk.start(tk.grab(vid, R.x, R.y, R.w, R.h)); let res;
   try {
-    const cl = set.key ? aiScan(c).catch(e => { toast(e.message || 'AI scan failed. Using the built-in finder.', 3200); return null; }) : null, im = await createImageBitmap(c); res = await ask({t: 'scan', im, opt: {minS: Math.max(.24, lens.min / zMax())}}, [im]); if (no !== scanNo) return;
+    const cl = set.key ? aiScan(grabFrame(1024)).catch(e => { toast(e.message || 'AI scan failed. Using the built-in finder.', 3200); return null; }) : null, im = await createImageBitmap(c); res = await ask({t: 'scan', im, opt: {minS: Math.max(.125, lens.min / zMax()), soft: clamp(lens.min / (lens.max * 1.4), .12, .45), ...(lite ? {tiles: 2} : {})}}, [im]); if (no !== scanNo) return;
     seen = res.seen; words(); if (cl) { const a = await Promise.race([cl, sleep(12000).then(() => { toast('AI scan took too long. Using the built-in finder.', 3200); return null; })]); if (no !== scanNo) return; if (a) { res.shots = [...a.shots, ...res.shots].slice(0, 3); if (a.out.length) res.out = a.out; if (a.seen.length) res.seen = a.seen; res.ai = true; } }
   } catch (e) { if (no !== scanNo) return; stop(); toast('Couldn’t scan that. Try again.'); console.warn(e); return; }
   if (!res.shots.length) { stop(); toast('Nothing stands out here. Try another angle.', 2600); return; }
@@ -104,16 +110,19 @@ function onView(x, y) { const [u, v] = tk.map(x, y), d = dig(); return [((u - .5
 function guide(now) {
   if (!tgt || !tk.on || tk.lost) { if (tk.lost > 12) { dirTxt = ''; if (mode === 'ready' && tk.lost > 40) { mode = 'guide'; } words(); } return; }
   const p = where(), ex = (p.x - .5) / p.s, ey = (p.y - .5) / p.s, ax = Math.abs(ex), ay = Math.abs(ey) * 1.0, far = Math.max(ax, ay), m = mir() ? -1 : 1, H = ex * m > 0 ? 'right' : 'left', Vv = ey > 0 ? 'down' : 'up';
-  const th = mode === 'ready' ? .13 : .09; let t = ''; if (ax > th && ay > th && Math.min(ax, ay) > Math.max(ax, ay) * .38) t = `Move ${H} and ${Vv}`; else if (far > th) t = `Move ${ax > ay ? H : Vv}`; if (t && far < .3) t += ' a touch'; const lvl = roll != null && Math.abs(rollS) > 2.5 && Math.abs(rollS) < 25;
+  const th = mode === 'ready' ? .13 : .09; let t = ''; if (ax > th && ay > th && Math.min(ax, ay) > Math.max(ax, ay) * .38) t = `Move ${H} and ${Vv}`; else if (far > th) t = `Move ${ax > ay ? H : Vv}`; if (t && far < .3) t = t.replace('Move', 'Nudge'); const lvl = roll != null && Math.abs(rollS) > 2.5 && Math.abs(rollS) < 25;
   if (!t && lvl) t = `Turn the phone ${rollS > 0 ? 'left' : 'right'} a touch`; if (t !== dirTxt) { dirTxt = t; words(); }
-  if (mode === 'guide') { if (far < .17) { alignT = alignT || now; if (now - alignT > 130 && now - tgt.born > 950) { mode = 'zoom'; tgt.z = clamp(lens.hw / (tgt.s * tk.scale), lens.min, zMax()); zoomTo(tgt.z, 480); buzz(12); words(); } } else alignT = 0; }
+  if (mode === 'guide' && now - tgt.born > 700) { // lean in as the frame comes to the middle, always keeping all of it in view
+    const d = dig(), off = Math.max(Math.abs(p.x - .5), Math.abs(p.y - .5)) / d, s0 = tgt.s * tk.scale, want = clamp(lens.hw * Math.min(1 / s0, .45 / (off + s0 / 2)), lens.min, zMax()), go = zoom * Math.pow(want / zoom, want > zoom ? .07 : .2); if (Math.abs(go / zoom - 1) > .002) { zoom = zTo = go; drawDial(); }
+  }
+  if (mode === 'guide') { if (far < .17) { alignT = alignT || now; if (now - alignT > 130 && now - tgt.born > 950) { mode = 'zoom'; tgt.z = clamp(lens.hw / (tgt.s * tk.scale), lens.min, zMax()); zoomTo(tgt.z, 420); hwT = performance.now() + 440; buzz(12); words(); } } else alignT = 0; }
   else if (mode === 'zoom') { if (!zAnim) { mode = 'ready'; readyT = now; dirTxt = ''; buzz([10, 40, 16]); words(); } }
   else if (mode === 'ready') { if (far > .95) { mode = 'guide'; alignT = 0; zoomTo(lens.min, 300); words(); } else if (set.auto && far < .1 && !shooting && now - readyT > 700 && Math.hypot(tk.V.x, tk.V.y) < .7) { readyT = 1e15; shoot(); } }
 }
 const buzz = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} };
 async function followSubject(now) { // people, animals and cars move on their own: nudge the frame along with them
-  if (!tgt || !tgt.hero || !(tgt.hero.kind === 'life' || tgt.hero.kind === 'vehicle') || follow.busy || !(mode === 'guide' || mode === 'ready') || now - follow.t < Math.max(450, winfo.tDet * 3) || winfo.tDet > 700 || tk.lost) return;
-  follow.busy = true; const me = tgt, h = me.hero, T0 = {...tk}, hw = lens.hw;
+  if (!tgt || !tgt.hero || !(tgt.hero.kind === 'life' || tgt.hero.kind === 'vehicle') || follow.busy || !(mode === 'guide' || mode === 'ready') || now - follow.t < Math.max(1100, winfo.tDet * 6) || winfo.tDet > 500 || lite || tk.lost) return;
+  follow.busy = true; const me = tgt, h = me.hero, hw = lens.hw;
   try { const c = grabFrame(640), snap = tk.T, im = await createImageBitmap(c), d = await ask({t: 'detect', im, conf: .2}, [im]); if (tgt === me && lens.hw === hw) { const save = tk.T; tk.T = snap; const [ex, ey] = tk.map((h.x0 + h.x1) / 2 + follow.x, (h.y0 + h.y1) / 2 + follow.y), k = tk.scale; tk.T = save; const w = (h.x1 - h.x0) * k, hh = (h.y1 - h.y0) * k; let b = null, bd = 1; for (const q of d) { if (q.label !== h.label) continue; const qw = q.x1 - q.x0, qx = ((q.x0 + q.x1) / 2 - ex) / Math.max(w, .05), qy = ((q.y0 + q.y1) / 2 - ey) / Math.max(hh, .05), e = Math.hypot(qx, qy) + Math.abs(Math.log(qw / w)) * .6; if (e < bd) { bd = e; b = q; } } if (b) { follow.x = clamp(follow.x + ((b.x0 + b.x1) / 2 - ex) / k * .6, -.4, .4); follow.y = clamp(follow.y + ((b.y0 + b.y1) / 2 - ey) / k * .6, -.4, .4); } } } catch (e) {} follow.busy = false; follow.t = performance.now();
 }
 
@@ -125,11 +134,13 @@ function onMotion(e) { const a = e.accelerationIncludingGravity; if (!a || a.x =
 const shot = {pose: null, px: .5, py: .56, ps: .8}; let shooting = false, last = 0, fps = 0, tms = 0;
 function chip(x, y, t, col = 'rgba(13,13,14,.82)', ink = INK) { g.font = '500 13px -apple-system,"SF Pro Text",system-ui,sans-serif'; const w = g.measureText(t).width + 16; x = clamp(x - w / 2, 8, VW - w - 8); y = clamp(y, 8, VH - 34); g.fillStyle = col; g.beginPath(); g.roundRect ? g.roundRect(x, y, w, 25, 6) : g.rect(x, y, w, 25); g.fill(); g.fillStyle = ink; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(t, x + 8, y + 13); }
 function brackets(x, y, w, h, col, lw, k = .22) { const L = Math.max(9, Math.min(w, h) * k), p = () => { g.beginPath(); for (const [a, b, c, d] of [[x, y, 1, 1], [x + w, y, -1, 1], [x + w, y + h, -1, -1], [x, y + h, 1, -1]]) { g.moveTo(a + c * L, b); g.lineTo(a, b); g.lineTo(a, b + d * L); } g.stroke(); }; g.lineCap = 'square'; g.lineJoin = 'miter'; g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = lw + 2; p(); g.strokeStyle = col; g.lineWidth = lw; p(); }
+let lastV = -1, lastD = 0, elEdit = $('#edit'), elLib = $('#lib');
 function loop(now) {
-  requestAnimationFrame(loop); if (!running || !$('#edit').hidden || !$('#lib').hidden) return; const R = raw(); if (!R || vid.readyState < 2) return; fps = fps * .92 + 80 / Math.max(1, now - last); last = now;
+  requestAnimationFrame(loop); if (!running || !elEdit.hidden || !elLib.hidden || document.hidden) return; const R = raw(); if (!R || vid.readyState < 2) return;
+  if (now - lastD < 30 || (vid.currentTime === lastV && !zAnim && now - lastD < 90)) return; const fresh = vid.currentTime !== lastV; lastV = vid.currentTime; lastD = now; fps = fps * .92 + 80 / Math.max(1, now - last); last = now;
   if (zAnim) { const t = clamp((now - zAnim.t0) / zAnim.ms, 0, 1); zoom = Math.exp(Math.log(zAnim.a) + (Math.log(zAnim.b) - Math.log(zAnim.a)) * ease(t)); if (t >= 1) { zoom = zAnim.b; zAnim = null; } drawDial(); }
   if (hwT && now > hwT && lens.can && mode !== 'scan' && mode !== 'guide') { hwT = 0; setHw(zoom); } else if (hwT && now > hwT && mode === 'guide') { hwT = 0; if (lens.hw > lens.min * 1.01) setHw(lens.min); }
-  if (tk.on) { const t0 = performance.now(), P = tk.grab(vid, R.x, R.y, R.w, R.h), r = tk.step(P, hwJump ? hwJump.k : 0); if (hwJump && r && (r.jumped || now > hwJump.t)) { if (!r.jumped) tk.rebase(P, {a: hwJump.k, b: 0, x: 0, y: 0}); lens.hw = hwJump.to; hwJump = null; } tms = tms * .9 + (performance.now() - t0) * .1; }
+  if (tk.on && fresh) { const t0 = performance.now(), P = tk.grab(vid, R.x, R.y, R.w, R.h), r = tk.step(P, hwJump ? hwJump.k : 0); if (hwJump && r && (r.jumped || now > hwJump.t)) { if (!r.jumped) tk.rebase(P, {a: hwJump.k, b: 0, x: 0, y: 0}); lens.hw = hwJump.to; hwJump = null; } tms = tms * .9 + (performance.now() - t0) * .1; }
   const d = dig(), w = R.w / d, h = R.h / d; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.save(); if (mir()) { g.translate(VW, 0); g.scale(-1, 1); } if (ev && !evHw) g.filter = `brightness(${Math.pow(2, ev * .6)})`; g.drawImage(vid, R.x + (R.w - w) / 2, R.y + (R.h - h) / 2, w, h, 0, 0, VW, VH); g.restore();
   guide(now); followSubject(now); overlay(now);
   if (DEBUG) { const D = $('#dbg'); D.hidden = false; D.textContent = `${winfo.ep || 'loading'} det ${Math.round(winfo.tDet || 0)}ms\nfps ${fps.toFixed(0)} track ${tms.toFixed(1)}ms q ${tk.on ? tk.q.toFixed(2) : '-'}\n${mode} z ${zoom.toFixed(2)} lens ${lens.hw.toFixed(2)} [${lens.min}-${lens.max}] ${vid.videoWidth}x${vid.videoHeight}\n${track ? track.label : ''}\nroll ${roll == null ? '-' : rollS.toFixed(1)}`; }
@@ -198,8 +209,8 @@ async function shoot() {
     if (set.hires && window.ImageCapture && track && track.readyState === 'live') try { // full-sensor still, when the browser can take one and it matches what was framed
       const b = await Promise.race([new ImageCapture(track).takePhoto(), sleep(1800).then(() => { throw 0; })]), p = await createImageBitmap(b, {imageOrientation: 'from-image'}); if (Math.abs(p.width / p.height / (full.width / full.height) - 1) < .02 && p.width > full.width * 1.1 && alike(p, full)) { const k = p.width / full.width; src = p; x *= k; y *= k; w *= k; h *= k; }
     } catch (e) {}
-    const out = FX.canvas(w, h), o = out.getContext('2d'); if (mir()) { o.translate(out.width, 0); o.scale(-1, 1); } o.drawImage(src, x, y, w, h, 0, 0, out.width, out.height); let final = out; const up = Math.min(2, 1440 / out.width); if (up > 1.15) { final = FX.canvas(out.width * up, out.height * up); const f = final.getContext('2d'); f.imageSmoothingQuality = 'high'; f.drawImage(out, 0, 0, final.width, final.height); }
-    const gold = plan && plan.golden > .05, ed = {look: gold ? 'Ember' : 'Clean', amt: 1, adj: ev && !evHw ? {exp: ev * .375} : {}, rot: Math.abs(snapR) > .6 ? snapR : 0, crop: null, frame: 'None', stamp: false}; const rec = await save(final, ed, meta); if (set.edit) openEdit(rec, final); else toast('Saved'); if (mode === 'ready') { stop(); zoomTo(lens.min); }
+    const out = FX.canvas(w, h), o = out.getContext('2d'); if (mir()) { o.translate(out.width, 0); o.scale(-1, 1); } o.drawImage(src, x, y, w, h, 0, 0, out.width, out.height); kill(full); if (src !== full && src !== vid) kill(src); let final = out; const up = Math.min(2, 1440 / out.width); if (up > 1.15) { final = FX.canvas(out.width * up, out.height * up); const f = final.getContext('2d'); f.imageSmoothingQuality = 'high'; f.drawImage(out, 0, 0, final.width, final.height); kill(out); }
+    const gold = plan && plan.golden > .05, ed = {look: gold ? 'Ember' : 'Clean', amt: 1, adj: ev && !evHw ? {exp: ev * .375} : {}, rot: Math.abs(snapR) > .6 ? snapR : 0, crop: null, frame: 'None', stamp: false}; const rec = await save(final, ed, meta); if (set.edit) openEdit(rec, final); else { toast('Saved'); kill(final); } if (mode === 'ready') { stop(); zoomTo(lens.min); }
   } catch (e) { console.warn(e); toast('That shot didn’t save. Try again.'); } sb.classList.remove('busy'); shooting = false;
 }
 function alike(a, b) { const f = s => { const c = FX.canvas(24, 24), x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(s, 0, 0, 24, 24); const p = x.getImageData(0, 0, 24, 24).data; return Array.from({length: 576}, (_, i) => p[i * 4 + 1]); }, p = f(a), q = f(b), m = v => v.reduce((s, x) => s + x, 0) / 576, mp = m(p), mq = m(q); let n = 0, u = 0, v = 0; for (let i = 0; i < 576; i++) { n += (p[i] - mp) * (q[i] - mq); u += (p[i] - mp) ** 2; v += (q[i] - mq) ** 2; } return n / Math.sqrt(u * v + 1) > .85; }
@@ -208,19 +219,20 @@ function alike(a, b) { const f = s => { const c = FX.canvas(24, 24), x = c.getCo
 let db = null; const open = () => new Promise((a, b) => { if (db) return a(db); const r = indexedDB.open('thirds', 1); r.onupgradeneeded = () => r.result.createObjectStore('shots', {keyPath: 'id'}); r.onsuccess = () => a(db = r.result); r.onerror = () => b(r.error); });
 const tx = async (m, f) => { const d = await open(); return new Promise((a, b) => { const t = d.transaction('shots', m), r = f(t.objectStore('shots')); t.oncomplete = () => a(r && r.result); t.onerror = () => b(t.error); }); };
 const jpeg = (c, q = .94) => new Promise((a, b) => c.toBlob(x => x ? a(x) : b(new Error('encode')), 'image/jpeg', q));
-function render(src, ed, meta, max) { const c = FX.geom(src, ed, max); return FX.dress(FX.shade(FX.base(c), FX.params(ed)), ed, meta); }
-const thumbOf = (s, ed, m) => { const c = render(s, ed, m, 320), k = FX.canvas(240, 320), x = k.getContext('2d'), r = Math.max(240 / c.width, 320 / c.height); x.drawImage(c, (240 - c.width * r) / 2, (320 - c.height * r) / 2, c.width * r, c.height * r); return k.toDataURL('image/jpeg', .8); };
+function render(src, ed, meta, max) { const c = FX.geom(src, ed, max), b = FX.base(c), o = FX.dress(FX.shade(b, FX.params(ed)), ed, meta); kill(c, b.b); return o; }
+const thumbOf = (s, ed, m) => { const c = render(s, ed, m, 320), k = FX.canvas(240, 320), x = k.getContext('2d'), r = Math.max(240 / c.width, 320 / c.height); x.drawImage(c, (240 - c.width * r) / 2, (320 - c.height * r) / 2, c.width * r, c.height * r); const u = k.toDataURL('image/jpeg', .8); kill(c, k); return u; };
 async function save(c, ed, meta) { const rec = {id: meta.t, buf: await (await jpeg(c)).arrayBuffer(), ed, meta, th: thumbOf(c, ed, meta)}; lastThumb(rec.th); try { await tx('readwrite', s => s.put(rec)); } catch (e) { toast('Phone storage is full. Save this one to Photos.', 3500); } return rec; }
-function lastThumb(t) { const b = $('#thumb'); b.style.backgroundImage = t ? `url(${t})` : ''; b.firstElementChild.style.display = t ? 'none' : ''; }
-async function openLib() { const G = $('#grid'); G.textContent = ''; $('#lib').hidden = false; let a = []; try { a = await tx('readonly', s => s.getAll()); } catch (e) {} a.sort((x, y) => y.id - x.id); if (!a.length) { G.append(Object.assign(el('div', '', 'Photos you take show up here. You can also import one and let Thirds find the crop.'), {id: 'none'})); return; } for (const r of a) { const b = el('button'); b.style.backgroundImage = `url(${r.th})`; b.setAttribute('aria-label', 'Photo from ' + new Date(r.id).toLocaleString()); b.onclick = async () => openEdit(r, await toCanvas(new Blob([r.buf], {type: 'image/jpeg'}))); G.append(b); } }
-async function toCanvas(blob) { const im = await createImageBitmap(blob, {imageOrientation: 'from-image'}).catch(() => createImageBitmap(blob)), k = Math.min(1, 4096 / Math.max(im.width, im.height)), c = FX.canvas(im.width * k, im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c; }
+const list = () => open().then(d => new Promise((a, b) => { const o = [], q = d.transaction('shots', 'readonly').objectStore('shots').openCursor(null, 'prev'); q.onsuccess = () => { const c = q.result; if (!c) return a(o); o.push({id: c.value.id, th: c.value.th}); c.continue(); }; q.onerror = () => b(q.error); })), one = id => tx('readonly', s => s.get(id));
+function lastThumb(t) { store.set('th', t || ''); const b = $('#thumb'); b.style.backgroundImage = t ? `url(${t})` : ''; b.firstElementChild.style.display = t ? 'none' : ''; }
+async function openLib() { const G = $('#grid'); G.textContent = ''; $('#lib').hidden = false; let a = []; try { a = await list(); } catch (e) {} if (!a.length) { G.append(Object.assign(el('div', '', 'Photos you take show up here. You can also import one and let Thirds find the crop.'), {id: 'none'})); return; } for (const r of a) { const b = el('button'); b.style.backgroundImage = `url(${r.th})`; b.setAttribute('aria-label', 'Photo from ' + new Date(r.id).toLocaleString()); b.onclick = async () => { const f = await one(r.id); openEdit(f, await toCanvas(new Blob([f.buf], {type: 'image/jpeg'}))); }; G.append(b); } }
+async function toCanvas(blob) { const im = await createImageBitmap(blob, {imageOrientation: 'from-image'}).catch(() => createImageBitmap(blob)), k = Math.min(1, 4096 / Math.max(im.width, im.height)), c = FX.canvas(im.width * k, im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); im.close(); return c; }
 
 // ---------- editor
 let cur = null, tab = 'look', knob = {light: 'exp', film: 'grain'};
 const LIGHT = [['exp', 'Exposure'], ['con', 'Contrast'], ['hi', 'Highlights'], ['sh', 'Shadows'], ['wh', 'Whites'], ['bl', 'Blacks'], ['temp', 'Warmth'], ['tint', 'Tint'], ['sat', 'Color'], ['vib', 'Vibrance'], ['fade', 'Fade'], ['rot', 'Straighten']], FILM = [['grain', 'Grain'], ['glow', 'Glow'], ['hal', 'Halation'], ['leak', 'Light leak'], ['vig', 'Vignette'], ['dust', 'Dust']];
 function openEdit(rec, src) { cur = {rec, src, ed: JSON.parse(JSON.stringify(rec.ed)), hist: [], fut: [], found: null}; cur.small = src.width > 1500 ? (() => { const k = 1300 / Math.max(src.width, src.height), c = FX.canvas(src.width * k, src.height * k), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height); return c; })() : src; tab = 'look'; $('#edit').hidden = false; geo(); paint(); tray(); hist(); }
-function geo() { cur.b = FX.base(FX.geom(cur.small, cur.ed, 1200)); }
-let pq = 0; function paint(orig) { cancelAnimationFrame(pq); pq = requestAnimationFrame(() => { if (!cur) return; const c = orig ? cur.b.src : FX.dress(FX.shade(cur.b, FX.params(cur.ed)), cur.ed, cur.rec.meta), o = $('#pc'), box = $('#pw').getBoundingClientRect(), k = Math.min((box.width - 32) / c.width, (box.height - 8) / c.height); o.width = c.width; o.height = c.height; o.style.width = c.width * k + 'px'; o.style.height = c.height * k + 'px'; o.getContext('2d').drawImage(c, 0, 0); }); }
+function geo() { const o = cur.b; if (o) kill(o.src, o.b); cur.b = FX.base(FX.geom(cur.small, cur.ed, 1200)); }
+let pq = 0; function paint(orig) { cancelAnimationFrame(pq); pq = requestAnimationFrame(() => { if (!cur) return; const c = orig ? cur.b.src : FX.dress(FX.shade(cur.b, FX.params(cur.ed)), cur.ed, cur.rec.meta), o = $('#pc'), box = $('#pw').getBoundingClientRect(), k = Math.min((box.width - 32) / c.width, (box.height - 8) / c.height); o.width = c.width; o.height = c.height; o.style.width = c.width * k + 'px'; o.style.height = c.height * k + 'px'; o.getContext('2d').drawImage(c, 0, 0); if (!orig) kill(c); }); }
 function mark() { cur.hist.push(JSON.stringify(cur.ed)); if (cur.hist.length > 60) cur.hist.shift(); cur.fut = []; hist(); }
 function hist() { $('#eUndo').disabled = !cur.hist.length; $('#eRedo').disabled = !cur.fut.length; }
 function jump(a, b) { if (!a.length) return; b.push(JSON.stringify(cur.ed)); cur.ed = JSON.parse(a.pop()); geo(); paint(); tray(); hist(); }
@@ -235,10 +247,10 @@ function tray() {
 }
 function toast2(t) { const e = $('#toast'); $('#pw').append(e); toast(t, 2400); setTimeout(() => $('#stage').append(e), 2700); }
 async function keep() { const r = cur.rec; if (JSON.stringify(r.ed) !== JSON.stringify(cur.ed)) { r.ed = cur.ed; r.th = thumbOf(cur.small, r.ed, r.meta); lastThumb(r.th); try { await tx('readwrite', s => s.put(r)); } catch (e) {} } }
-async function closeEdit() { await keep(); cur = null; $('#edit').hidden = true; if (!$('#lib').hidden) openLib(); }
-async function exportShot() { const b = $('#save'); b.disabled = true; b.textContent = 'Preparing'; try { init: { const max = Math.min(4096, 4096), c = render(cur.src, cur.ed, cur.rec.meta, max), f = new File([await jpeg(c, .95)], `thirds-${cur.rec.id}.jpg`, {type: 'image/jpeg'}); if (navigator.canShare && navigator.canShare({files: [f]})) { try { await navigator.share({files: [f]}); toast2('Done'); } catch (e) { if (e.name === 'NotAllowedError') toast2('Tap Save to Photos once more'); } } else { const a = el('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast2('Downloaded'); } } keep(); } catch (e) { console.warn(e); toast2('Couldn’t export that. Try again.'); } b.disabled = false; b.textContent = 'Save to Photos'; }
+async function closeEdit() { await keep(); kill(cur.src, cur.small, cur.b && cur.b.src, cur.b && cur.b.b); $('#pc').width = 0; cur = null; $('#edit').hidden = true; if (!$('#lib').hidden) openLib(); }
+async function exportShot() { const b = $('#save'); b.disabled = true; b.textContent = 'Preparing'; try { init: { const max = Math.min(4096, 4096), c = render(cur.src, cur.ed, cur.rec.meta, max), blob = await jpeg(c, .95), f = (kill(c), new File([blob], `thirds-${cur.rec.id}.jpg`, {type: 'image/jpeg'})); if (navigator.canShare && navigator.canShare({files: [f]})) { try { await navigator.share({files: [f]}); toast2('Done'); } catch (e) { if (e.name === 'NotAllowedError') toast2('Tap Save to Photos once more'); } } else { const a = el('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast2('Downloaded'); } } keep(); } catch (e) { console.warn(e); toast2('Couldn’t export that. Try again.'); } b.disabled = false; b.textContent = 'Save to Photos'; }
 $('#tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; tray(); } }; $('#eUndo').onclick = () => jump(cur.hist, cur.fut); $('#eRedo').onclick = () => jump(cur.fut, cur.hist); $('#eBack').onclick = $('#done').onclick = closeEdit; $('#save').onclick = exportShot;
-let delArm = 0; $('#eDel').onclick = async () => { if (Date.now() - delArm > 2600) { delArm = Date.now(); return toast2('Tap again to delete this photo'); } delArm = 0; const id = cur.rec.id; await tx('readwrite', s => s.delete(id)); cur = null; $('#edit').hidden = true; const a = await tx('readonly', s => s.getAll()); lastThumb(a.length ? a.sort((x, y) => y.id - x.id)[0].th : ''); if (!$('#lib').hidden) openLib(); else toast('Deleted'); };
+let delArm = 0; $('#eDel').onclick = async () => { if (Date.now() - delArm > 2600) { delArm = Date.now(); return toast2('Tap again to delete this photo'); } delArm = 0; const id = cur.rec.id; await tx('readwrite', s => s.delete(id)); cur = null; $('#edit').hidden = true; const a = await list(); lastThumb(a.length ? a[0].th : ''); if (!$('#lib').hidden) openLib(); else toast('Deleted'); };
 const pcv = $('#pc'); pcv.addEventListener('pointerdown', () => paint(true)); for (const v of ['pointerup', 'pointercancel', 'pointerleave']) pcv.addEventListener(v, () => paint());
 
 // ---------- tools and sheets
@@ -259,14 +271,19 @@ $('#why').onclick = () => { if (mode !== 'ready') { toast('Line up first, then I
 $('#thumb').onclick = openLib; $('#lBack').onclick = () => { $('#lib').hidden = true; }; $('#lImp').onclick = () => $('#file').click();
 $('#file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const c = await toCanvas(f), rec = await save(c, {look: 'Clean', amt: 1, adj: {}, rot: 0, crop: null, frame: 'None', stamp: false}, {t: Date.now(), zoom: 0, label: ''}); openEdit(rec, c); tab = 'crop'; tray(); } catch (x) { alert('That file couldn’t be opened as a photo.'); } };
 
-$('#go').onclick = async () => {
+const motion = async () => { try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) {} };
+addEventListener('devicemotion', onMotion);
+async function begin(auto) {
   const go = $('#go'), err = $('#err'); err.textContent = ''; if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { err.textContent = 'The camera only opens on a secure link. Use your https GitHub Pages address.'; return; }
-  try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) {} addEventListener('devicemotion', onMotion); go.disabled = true; go.textContent = 'Opening';
-  try { await openCam(); } catch (e) { go.disabled = false; go.textContent = 'Try again'; err.textContent = e && e.name === 'NotAllowedError' ? 'Camera access is blocked. Allow it for this site in Settings, then try again.' : 'The camera didn’t open. Close other apps using it and try again.'; return; }
-  $('#start').hidden = true; running = true; layout(); words(); requestAnimationFrame(loop); open().then(() => tx('readonly', s => s.getAll())).then(a => { if (a.length) lastThumb(a.sort((x, y) => y.id - x.id)[0].th); }).catch(() => {});
-};
-document.addEventListener('visibilitychange', async () => { if (document.hidden || !running) return; if (!track || track.readyState !== 'live' || track.muted) { try { await openCam(); } catch (e) {} } else vid.play().catch(() => {}); });
+  if (!auto) await motion(); go.disabled = true; go.textContent = auto ? 'Picking up where you left off' : 'Opening';
+  try { await openCam(); } catch (e) { go.disabled = false; go.textContent = auto ? 'Open camera' : 'Try again'; if (!auto) err.textContent = e && e.name === 'NotAllowedError' ? 'Camera access is blocked. Allow it for this site in Settings, then try again.' : 'The camera didn’t open. Close other apps using it and try again.'; return; }
+  $('#start').hidden = true; running = true; layout(); words(); keepAwake(); beat(); requestAnimationFrame(loop); lastThumb(store.get('th', '')); if (auto) { addEventListener('click', motion, {once: true}); toast('Back where you left off'); }
+}
+$('#go').onclick = () => begin(false);
+document.addEventListener('visibilitychange', async () => { beat(); if (document.hidden || !running) return; keepAwake(); vid.play().catch(() => {}); await sleep(900); if (document.hidden) return; if (!track || track.readyState !== 'live' || track.muted) { try { await openCam(); layout(); } catch (e) { toast('Tap Flip twice to wake the camera', 3000); } } });
+addEventListener('pagehide', beat);
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
-if (DEBUG) window.__t = {get s() { return {mode, zoom, tgt: tgt && where(), lost: tk.lost, dirTxt, plan, lens}; }};
-bootWorker(); tools(); words();
+if (DEBUG) window.__t = {get s() { return {lite,mode, zoom, tgt: tgt && where(), lost: tk.lost, dirTxt, plan, lens}; }};
+bootWorker(); tools(); words(); if (resume) begin(true);
+{ const L = store.get('log', []); if (L.length) { const q = L[L.length - 1]; $('#diag').textContent = `Last interruption: ${new Date(q.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}, after ${q.s}s, ${q.bg ? 'screen locked or app switched' : 'closed by iOS while ' + ({idle: 'idle', scan: 'scanning', guide: 'aiming', ready: 'lined up', zoom: 'zooming'}[q.m] || q.m)}. ${q.ep || 'no AI'}, power level ${3 - lite} of 3.`; } }
 }

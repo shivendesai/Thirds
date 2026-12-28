@@ -49,8 +49,8 @@ function robust(M) {
   return best.length >= 5 ? {T: fit(best), n: best.length} : null;
 }
 class Tracker {
-  constructor() { this.c = document.createElement('canvas'); this.x = this.c.getContext('2d', {willReadFrequently: true}); this.on = false; }
-  grab(src, sx, sy, sw, sh) { const w = TW, h = Math.round(TW * sh / sw / 4) * 4; if (this.c.width !== w || this.c.height !== h) { this.c.width = w; this.c.height = h; } this.x.drawImage(src, sx, sy, sw, sh, 0, 0, w, h); return pyr(this.x.getImageData(0, 0, w, h).data, w, h); }
+  constructor() { this.c = document.createElement('canvas'); this.x = this.c.getContext('2d', {willReadFrequently: true}); this.m = document.createElement('canvas'); this.mx = this.m.getContext('2d', {alpha: false}); this.on = false; }
+  grab(src, sx, sy, sw, sh) { const w = TW, h = Math.round(TW * sh / sw / 4) * 4; if (this.c.width !== w || this.c.height !== h) { this.c.width = w; this.c.height = h; } const m = this.m; if (m.width !== w * 2 || m.height !== h * 2) { m.width = w * 2; m.height = h * 2; } this.mx.drawImage(src, sx, sy, sw, sh, 0, 0, w * 2, h * 2); this.x.drawImage(m, 0, 0, w, h); return pyr(this.x.getImageData(0, 0, w, h).data, w, h); }
   start(P) { this.prev = null; this.w = P[0].w; this.h = P[0].h; this.key = this.home = {P, pts: corners(P[0]), base: ID()}; this.T = ID(); this.V = ID(); this.lost = 0; this.on = true; this.q = 1; }
   try(P, T) { const K = this.key, cx = this.w / 2, cy = this.h / 2, M = []; let vis = 0; for (const p of K.pts) { const [x, y] = app(T, p[0] - cx, p[1] - cy); if (Math.abs(x) > cx - 6 || Math.abs(y) > cy - 6) continue; vis++; const r = lk(K.P, P, p[0], p[1], T, cx, cy); if (r) M.push([p[0] - cx, p[1] - cy, r[0] - cx, r[1] - cy]); } if (M.length < 6) return {n: 0, vis}; const f = robust(M); return f ? {...f, vis} : {n: 0, vis}; }
   /* jump: known lens change (scale about the centre) that may or may not have landed in this frame yet */
