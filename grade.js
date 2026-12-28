@@ -1,0 +1,43 @@
+/* Thirds: the auto grade. A small model trained on professional photos reads the picture and returns 14 numbers (exposure, white balance, tone curve, colour);
+   this file turns them into a colour table, and works out where the light should be lifted or held back. Shared by the page and the worker. */
+(function (G) {
+'use strict';
+const N = 33, W = [.2126, .7152, .0722], th = Math.tanh, lin = x => x <= .04045 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4), srgb = x => x <= .0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - .055, clamp = (v, a, b) => v < a ? a : v > b ? b : v, step = (a, b, v) => { v = clamp((v - a) / (b - a), 0, 1); return v * v * (3 - 2 * v); };
+function maker(o) { // same maths as in training
+  const g = [1, 2, 3].map(i => Math.exp(th(o[0]) * 1.1 + th(o[i]) * .22)), e = []; let s = 0; for (let i = 4; i < 12; i++) s += e[i - 4] = Math.exp(o[i] * .8); const k = [0]; for (let i = 0; i < 8; i++) k.push(k[i] + e[i] / s); const sa = th(o[12]) * .6, vi = th(o[13]) * .6;
+  return (r, gg, b, out) => {
+    const p = [r, gg, b], lo = Math.min(r, gg, b); for (let c = 0; c < 3; c++) { let y = srgb(lin(p[c]) * g[c]); if (y > .85) y = .85 + .15 * th((y - .85) / .15); y = clamp(y, 0, 1) * 8; const i = Math.min(7, y | 0); p[c] = k[i] + (k[i + 1] - k[i]) * (y - i); }
+    const L = p[0] * W[0] + p[1] * W[1] + p[2] * W[2], q = 1 + sa + vi * (1 - (Math.max(p[0], p[1], p[2]) - Math.min(p[0], p[1], p[2]))), w = step(.9, 1, lo); for (let c = 0; c < 3; c++) out[c] = clamp((L + (p[c] - L) * q) * (1 - w) + w, 0, 1); return out; // blown white stays white
+  };
+}
+function bake(o) { const f = maker(o), t = new Uint8Array(N * N * N * 4), q = [0, 0, 0]; for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) { f(r / (N - 1), g / (N - 1), b / (N - 1), q); const j = (g * N * N + b * N + r) * 4; t[j] = Math.round(q[0] * 255); t[j + 1] = Math.round(q[1] * 255); t[j + 2] = Math.round(q[2] * 255); t[j + 3] = 255; } return t; }
+function box(s, w, h, r) { const t = new Float32Array(s.length), o = new Float32Array(s.length); for (let y = 0; y < h; y++) { let a = 0, n = 0; for (let x = -r; x < w; x++) { if (x + r < w) { a += s[y * w + x + r]; n++; } if (x - r - 1 >= 0) { a -= s[y * w + x - r - 1]; n--; } if (x >= 0) t[y * w + x] = a / n; } } for (let x = 0; x < w; x++) { let a = 0, n = 0; for (let y = -r; y < h; y++) { if (y + r < h) { a += t[(y + r) * w + x]; n++; } if (y - r - 1 >= 0) { a -= t[(y - r - 1) * w + x]; n--; } if (y >= 0) o[y * w + x] = a / n; } } return o; }
+const mul = (a, b) => { const o = new Float32Array(a.length); for (let i = 0; i < o.length; i++) o[i] = a[i] * b[i]; return o; };
+function guide(I, p, w, h, r, eps) { const mi = box(I, w, h, r), mp = box(p, w, h, r), ip = box(mul(I, p), w, h, r), ii = box(mul(I, I), w, h, r), a = new Float32Array(I.length), b = new Float32Array(I.length); for (let i = 0; i < a.length; i++) { a[i] = (ip[i] - mi[i] * mp[i]) / (ii[i] - mi[i] * mi[i] + eps); b[i] = mp[i] - a[i] * mi[i]; } return [box(a, w, h, r), box(b, w, h, r)]; }
+/* light map: E(x) = a(x) * brightness + b(x), in stops, so edges stay clean at full size. mask: where the subject is (0..1) */
+function light(px, w, h, o, lt, mask) {
+  const n = w * h, L = new Float32Array(n), f = maker(o), q = [0, 0, 0]; for (let i = 0, j = 0; i < n; i++, j += 4) { f(px[j] / 255, px[j + 1] / 255, px[j + 2] / 255, q); L[i] = q[0] * W[0] + q[1] * W[1] + q[2] * W[2]; }
+  const r = Math.max(3, Math.round(w / 14)), [a0, b0] = guide(L, L, w, h, r, .012), E = new Float32Array(n), m = mask ? box(mask, w, h, 1) : null; for (let i = 0; i < n; i++) { const B = a0[i] * L[i] + b0[i]; E[i] = lt.sh * (1 - step(.04, .42, B)) - lt.hi * step(.62, .97, B) + (m ? lt.sub * step(.25, .75, m[i]) * (1 - step(.45, .8, B)) - lt.bg * (1 - step(.1, .5, m[i])) : 0); }
+  const [a, b] = guide(L, E, w, h, r, .004), t = new Uint8Array(n * 4); for (let i = 0; i < n; i++) { t[i * 4] = Math.round(clamp(a[i] / 6 + .5, 0, 1) * 255); t[i * 4 + 1] = Math.round(clamp(b[i] / 3 + .5, 0, 1) * 255); t[i * 4 + 3] = 255; } return t;
+}
+/* how noisy and how soft is this patch? noise in 0..255 units, blur 0 (crisp) .. 1 */
+function detail(px, w, h) {
+  const n = w * h, L = new Float32Array(n); for (let i = 0, j = 0; i < n; i++, j += 4) L[i] = px[j] * W[0] + px[j + 1] * W[1] + px[j + 2] * W[2];
+  const S = []; for (let y = 1; y + 17 < h; y += 16) for (let x = 1; x + 17 < w; x += 16) { let s = 0, me = 0; for (let v = 0; v < 16; v++) for (let u = 0; u < 16; u++) { const i = (y + v) * w + x + u, d = L[i - w - 1] - 2 * L[i - w] + L[i - w + 1] - 2 * L[i - 1] + 4 * L[i] - 2 * L[i + 1] + L[i + w - 1] - 2 * L[i + w] + L[i + w + 1]; s += d * d; me += L[i]; } if (me > 8 * 256 && me < 247 * 256) S.push(Math.sqrt(s / 256) / 6); } S.sort((a, b) => a - b); const noise = S.length ? S[Math.floor(S.length * .08)] : 0;
+  const D = (dx, dy) => { let a = 0, b = 0; const st = dx ? 1 : w; for (let y = 5; y < h - 5; y++) for (let x = 5; x < w - 5; x++) { const i = y * w + x; let s0 = 0, s1 = 0; for (let k = -4; k <= 4; k++) { s0 += L[i + k * st]; s1 += L[i + (k - 1) * st]; } const d = Math.abs(L[i] - L[i - st]), e = Math.abs(s0 - s1) / 9; a += d; b += Math.max(0, d - e); } return a ? (a - b) / a : 1; };
+  return {noise, blur: Math.max(D(1, 0), D(0, 1))};
+}
+/* fine-edge energy: only for comparing frames of the same scene */
+function crisp(px, w, h) { let s = 0; for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const j = (y * w + x) * 4 + 1, a = px[j + 4] - px[j - 4], b = px[j + w * 4] - px[j - w * 4]; s += a * a + b * b; } return s / (w * h); }
+/* is the picture crooked? two votes: the main upright/level lines, and one long horizon. Returns degrees (clockwise lean), or 0 unless sure */
+function gray(px, w, h) { let a = new Float32Array(w * h); for (let i = 0, j = 0; i < a.length; i++, j += 4) a[i] = px[j] * W[0] + px[j + 1] * W[1] + px[j + 2] * W[2]; for (let k = 0; k < 2; k++) { const b = new Float32Array(a.length); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const u = Math.max(0, y - 1) * w, v = Math.min(h - 1, y + 1) * w, l = Math.max(0, x - 1), q = Math.min(w - 1, x + 1), c = y * w; b[c + x] = (a[u + l] + 2 * a[u + x] + a[u + q] + 2 * a[c + l] + 4 * a[c + x] + 2 * a[c + q] + a[v + l] + 2 * a[v + x] + a[v + q]) / 16; } a = b; } return a; }
+function lean(px, w, h) {
+  const g = gray(px, w, h), n = w * h, xx = new Float32Array(n), yy = new Float32Array(n), xy = new Float32Array(n); for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, a = (g[i - w + 1] + 2 * g[i + 1] + g[i + w + 1] - g[i - w - 1] - 2 * g[i - 1] - g[i + w - 1]) / 8, b = (g[i + w - 1] + 2 * g[i + w] + g[i + w + 1] - g[i - w - 1] - 2 * g[i - w] - g[i - w + 1]) / 8; xx[i] = a * a; yy[i] = b * b; xy[i] = a * b; }
+  const X = box(xx, w, h, 3), Y = box(yy, w, h, 3), Z = box(xy, w, h, 3), T = new Float64Array(81); for (let i = 0; i < n; i++) { const e = X[i] + Y[i]; if (e <= 6 || Math.sqrt((X[i] - Y[i]) ** 2 + 4 * Z[i] * Z[i]) / e <= .92) continue; const t = .5 * Math.atan2(2 * Z[i], X[i] - Y[i]) * 180 / Math.PI, d = Math.abs(t) <= 45 ? t : t > 0 ? t - 90 : t + 90; if (Math.abs(d) <= 10) T[Math.round((d + 10) * 4)] += Math.min(18, Math.sqrt(e)) / n; }
+  const S = T.map((_, i) => { let v = 0; for (let k = -4; k <= 4; k++) if (i + k >= 0 && i + k < 81) v += T[i + k] * Math.exp(-k * k / 4.5); return v; }); let i0 = 0, sum = 1e-9, nr = 0; for (let i = 0; i < 81; i++) { sum += S[i]; if (S[i] > S[i0]) i0 = i; } for (let i = Math.max(0, i0 - 5); i <= Math.min(80, i0 + 5); i++) nr += S[i];
+  const a1 = i0 / 4 - 10, A = S[i0] > .15 && nr / sum > .4 && Math.abs(a1) < 8.5, P = []; for (let y = 2; y < h - 2; y++) for (let x = 0; x < w; x++) { const f = q => q < 2 || q >= h - 2 ? 0 : Math.abs(g[(q + 2) * w + x] - g[(q - 2) * w + x]), v = f(y); if (v > 5 && v >= f(y - 1) && v >= f(y + 1)) P.push(x, y, g[(y + 2) * w + x] > g[(y - 2) * w + x] ? 1 : 0); }
+  let bc = 0, a2 = 0; const hit = new Int32Array(2 * h * w); let tag = 0; for (let t = -9; t <= 9; t += .5) { tag++; const k = Math.tan(t * Math.PI / 180), C = new Int32Array(2 * h); for (let i = 0; i < P.length; i += 3) { const x = P[i], b = Math.round(P[i + 1] - k * (x - w / 2)); for (const o of [b, b + 1]) if (o >= 0 && o < h) { const r = P[i + 2] * h + o, j = r * w + x; if (hit[j] !== tag) { hit[j] = tag; C[r]++; } } } for (const c of C) if (c / w > bc) { bc = c / w; a2 = t; } }
+  const B = bc > .85; if (A && B && Math.abs(a1 - a2) >= 1.2) return 0; const a = A ? a1 : B ? a2 : 0; return Math.abs(a) >= 1 && Math.abs(a) <= 7.5 ? Math.round(a * 10) / 10 : 0;
+}
+G.GRADE = {lean, N, maker, bake, light, detail, crisp, clamp, step};
+})(self);

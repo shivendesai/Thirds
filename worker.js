@@ -2,9 +2,9 @@
    scan(frame) = list subjects -> find light and horizon -> rule out clutter -> try hundreds of framings -> pick one and say why */
 'use strict';
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-importScripts(ORT + 'ort.wasm.min.js'); // the plain build on purpose: the WebGPU one sends Safari's compiler into a memory runaway (WebKit bug 304810)
+importScripts('grade.js', ORT + 'ort.wasm.min.js'); // the plain build on purpose: the WebGPU one sends Safari's compiler into a memory runaway (WebKit bug 304810)
 const DW = 480, DH = 640, NR = 224; let UR = 320, SM = 160;
-let LAB, RK, det, nima, sod, EP = '', tDet = 0, tNima = 0;
+let LAB, RK, det, nima, sod, pro = null, EP = '', tDet = 0, tNima = 0;
 
 async function fetchBuf(url, onp) {
   const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status);
@@ -15,7 +15,7 @@ async function fetchBuf(url, onp) {
 async function load(small) {
   if (small) { UR = 256; SM = 128; } ux = mk(UR, UR)[1]; ubuf = new Float32Array(3 * UR * UR);
   ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error'; EP = 'wasm';
-  const got = [0, 0, 0], prog = () => postMessage({t: 'progress', v: Math.min(1, (got[0] + got[1] + got[2]) / 31.5e6)}), js = u => fetch(u).then(r => r.json());
+  const got = [0, 0, 0, 0], prog = () => postMessage({t: 'progress', v: Math.min(1, got.reduce((a, b) => a + b) / 32.6e6)}), js = u => fetch(u).then(r => r.json());
   // one model at a time, and the download is dropped as soon as its session exists
   const open = async (url, k, feed, twice) => {
     let b = await fetchBuf(url, g => { got[k] = g; prog(); }); const s = await ort.InferenceSession.create(b, {executionProviders: ['wasm'], graphOptimizationLevel: 'all', enableCpuMemArena: false}); b = null;
@@ -25,6 +25,7 @@ async function load(small) {
   [det, tDet] = await open('detect.onnx', 0, () => T('images', [1, 3, DH, DW]), true);
   [nima, tNima] = await open('nima.onnx', 1, () => T('x', [4, 3, NR, NR]));
   [sod] = await open('subject.onnx', 2, () => T('x', [1, 3, UR, UR]));
+  try { [pro] = await open('grade.onnx', 3, () => ({...T('x', [1, 3, 256, 256]), ...T('s', [1, 18])})); } catch (e) { pro = null; } // the camera still works without it
   const [rk, lb] = await J; RK = rk.both; LAB = lb;
   postMessage({t: 'ready', ep: EP, tDet, tNima});
 }
@@ -300,6 +301,35 @@ async function scan(im, opt) {
   return {shots, seen, out, hz: S.hz, sun: S.sun && {x: S.sun.x, y: S.sun.y, r: S.sun.r}, golden: S.golden, mean: S.mean, ms: {det: t1 - t0, search: t2 - t1, taste: performance.now() - t2, n: all.length}};
 }
 
+// ---------- the finish: read the photo, decide the grade
+const GW = 96, [gc, gx] = mk(256, 256), qt = (a, f) => { const p = f * (a.length - 1), i = Math.floor(p); return a[i] + (a[Math.min(a.length - 1, i + 1)] - a[i]) * (p - i); };
+async function grade(im) {
+  const t0 = performance.now(), {clamp, step} = GRADE, A = 65536, x = new Float32Array(3 * A); gx.imageSmoothingQuality = 'high'; gx.drawImage(im, 0, 0, 256, 256); const p = gx.getImageData(0, 0, 256, 256).data; for (let i = 0, j = 0; i < A; i++, j += 4) { x[i] = p[j] / 255; x[A + i] = p[j + 1] / 255; x[2 * A + i] = p[j + 2] / 255; }
+  let o = new Array(15).fill(0); const sm = new Float32Array(3 * 4096); for (let c = 0; c < 3; c++) for (let y = 0; y < 256; y++) for (let q = 0; q < 256; q++) sm[c * 4096 + (y >> 2) * 64 + (q >> 2)] += x[c * A + y * 256 + q] / 16;
+  if (pro) { const L = new Float32Array(4096), me = [0, 0, 0], sd = [0, 0, 0]; let ch = 0; for (let i = 0; i < 4096; i++) { const r = sm[i], g = sm[4096 + i], b = sm[8192 + i]; L[i] = r * .2126 + g * .7152 + b * .0722; ch += (Math.max(r, g, b) - Math.min(r, g, b)) / 4096; me[0] += r / 4096; me[1] += g / 4096; me[2] += b / 4096; } for (let c = 0; c < 3; c++) { let v = 0; for (let i = 0; i < 4096; i++) v += (sm[c * 4096 + i] - me[c]) ** 2; sd[c] = Math.sqrt(v / 4095); } L.sort(); const s = new Float32Array([...[.01, .05, .2, .35, .5, .65, .8, .95, .99].map(f => qt(L, f)), ...me, ...sd, ch, 0, 0]), f = {x: new ort.Tensor('float32', x, [1, 3, 256, 256]), s: new ort.Tensor('float32', s, [1, 18])}, r = await pro.run(f); o = Array.from(r.o.data, v => Math.round(v * 1000) / 1000); free(f.x, f.s, r.o); }
+  const dets = await detect(im, .25), S = analyse(im, dets), sub = await subjects(im), GH = Math.round(GW * im.height / im.width), f = GRADE.maker(o), q = [0, 0, 0], m = new Uint8Array(GW * GH), [c2, x2] = mk(GW, GH); x2.imageSmoothingQuality = 'high'; x2.drawImage(im, 0, 0, GW, GH); const d = x2.getImageData(0, 0, GW, GH).data, L = [], In = [], Out = []; let sat = 0, green = 0, blue = 0;
+  for (let y = 0; y < GH; y++) for (let X = 0; X < GW; X++) { const i = y * GW + X, v = sub.m[Math.min(SM - 1, Math.floor((y + .5) / GH * SM)) * SM + Math.min(SM - 1, Math.floor((X + .5) / GW * SM))]; m[i] = Math.round(v * 255); f(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, q); const l = q[0] * .2126 + q[1] * .7152 + q[2] * .0722, mx = Math.max(...q), mn = Math.min(...q); L.push(l); if (v > .6) In.push(l); else if (v < .15) Out.push(l); sat += (mx - mn) / (mx + .05); if (q[1] > q[0] * 1.06 && q[1] > q[2] * 1.15) green++; if (q[2] > q[0] * 1.12 && l > .25) blue++; }
+  const n = L.length, asc = (a, b) => a - b; L.sort(asc); In.sort(asc); Out.sort(asc); sat /= n; green /= n; blue /= n; const med = qt(L, .5), p10 = qt(L, .1), p25 = qt(L, .25), p95 = qt(L, .95), hot = L.filter(v => v > .94).length / n, spread = p95 - qt(L, .05), cover = In.length / n, clear = cover > .02 && cover < .7 && Out.length > n * .15;
+  const ppl = dets.filter(e => e.label === 'person' && e.conf > .3), pa = ppl.reduce((a, e) => Math.max(a, area(e)), 0), life = dets.filter(e => e.kind === 'life' && e.label !== 'person' && e.conf > .35 && area(e) > .04)[0], food = dets.filter(e => /pastry|cake|pizza|burger|sandwich|salad|sushi|taco|fruit|drink|coffee|food|pasta|donut|croissant|dessert|ice cream|strawberry|wine|cocktail/.test(e.label) && area(e) > .05)[0], night = med < .17, indoor = dets.some(e => INDOOR.test(e.label) && area(e) > .03), gold = !indoor && !night && (S.golden > .12 || !!(S.sun && S.sun.warm)) && !!(S.sky || S.hz || S.sun);
+  const li = {sub: 0, sh: 0, hi: 0, bg: 0}, why = []; let Ls = 0, Lb = 0;
+  if (clear) { Ls = qt(In, .5); Lb = qt(Out, .5); // only a subject that is dark against its own background gets lifted: the light is fixed, not the subject
+    const gap = Lb - Ls; if (gap > .07 && Ls < .42) { const sil = Ls < .12 && (S.sun || gold) ? .25 : 1; li.sub = clamp(2.2 * Math.log2(Math.min(.42, Lb * .85) / Math.max(.05, Ls)) * .95, 0, pa > .02 ? 1.25 : 1.4) * step(.07, .2, gap) * sil; } if (li.sub < .1 && !night && Lb > .3 && cover > .04) li.bg = .12; }
+  li.sh = clamp((.2 - p25) * 2.6, 0, .5) * (night ? .35 : 1) * (gold ? .7 : 1); li.hi = clamp((hot - .02) * 5, 0, .5);
+  const busy = clamp((spread - .7) / .2, 0, 1) * .8 + .2 * (p10 < .03), vivid = clamp((sat - .42) / .2, 0, 1), st = {con: .16 * (1 - .8 * busy), vib: .24 * (1 - .8 * vivid)}; let kind = '';
+  if (night) { kind = 'night'; Object.assign(st, {con: .16 * (1 - busy * .7) * clamp(p10 / .05, .15, 1), split: .4, sc: [-.02, .005, .04], hc: [.04, .015, -.02], hal: .14, vib: .14 * (1 - vivid)}); }
+  else if (gold) { kind = 'golden'; Object.assign(st, {temp: .07, split: .55, sc: [-.015, 0, .035], hc: [.06, .025, -.045], glow: .1, vib: .22 * (1 - vivid * .8)}); }
+  else if (pa > .06) { kind = 'portrait'; Object.assign(st, {con: .1 * (1 - busy), split: .4, sc: [.005, .005, .01], hc: [.035, .016, -.015], vib: .15 * (1 - vivid)}); }
+  else if (food) { kind = 'food'; Object.assign(st, {temp: .04, vib: .2 * (1 - vivid * .8)}); }
+  else if (green + blue > .3 && !indoor) { kind = 'landscape'; Object.assign(st, {con: .2 * (1 - busy * .7), vib: .32 * (1 - vivid * .8), split: .35, sc: [-.02, .008, .03], hc: [.03, .015, -.01]}); }
+  if (clear && cover < .4) st.vig = .09;
+  for (const k in li) li[k] = Math.round(li[k] * 1000) / 1000; for (const k in st) if (typeof st[k] === 'number') st[k] = Math.round(st[k] * 1000) / 1000;
+  // what actually changed, in plain words
+  const L0 = []; for (let i = 0; i < 4096; i++) L0.push(sm[i] * .2126 + sm[4096 + i] * .7152 + sm[8192 + i] * .0722); L0.sort(asc); const dm = med - qt(L0, .5), g3 = f(.5, .5, .5, [0, 0, 0]), cast = g3[0] - g3[2], who = pa > .02 ? (ppl.length > 1 ? 'the people' : 'the person') : life ? 'the ' + life.label : 'the subject';
+  if (li.sub > .15) why.push('Lit up ' + who); else if (dm > .05) why.push('Brightened'); else if (dm < -.05) why.push('Brought exposure down'); if (li.sh > .15 && why.length < 2) why.push('Opened the shadows'); if (li.hi > .12) why.push('Held the highlights'); if (Math.abs(cast) > .025) why.push(cast > 0 ? 'Warmed it' : 'Took out a warm cast'); if (kind) why.push({night: 'Night grade', golden: 'Golden grade', portrait: 'Portrait grade', food: 'Food grade', landscape: 'Landscape grade'}[kind]);
+  const lk = 280 / Math.max(im.width, im.height), lw = Math.round(im.width * lk), lh = Math.round(im.height * lk), [, lx] = mk(lw, lh); lx.imageSmoothingQuality = 'high'; lx.drawImage(im, 0, 0, lw, lh); const lean = GRADE.lean(lx.getImageData(0, 0, lw, lh).data, lw, lh);
+  let s = ''; for (const v of m) s += String.fromCharCode(v); return {lean, o, li, st, kind, why, w: GW, h: GH, m: btoa(s), dbg: {Ls, Lb, cover, med, p10, p25, hot, sat, spread, gold: S.golden, pa, ms: performance.now() - t0}};
+}
+
 let queue = Promise.resolve();
 onmessage = e => {
   const m = e.data;
@@ -308,6 +338,7 @@ onmessage = e => {
       if (m.t === 'load') await load(m.small);
       else if (m.t === 'scan') { const r = await scan(m.im, m.opt || {}); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
       else if (m.t === 'detect') { const r = await detect(m.im, m.conf); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
+      else if (m.t === 'grade') { const r = await grade(m.im); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
       else if (m.t === 'taste') { const S = analyse(m.im), d = await detect(m.im); postMessage({t: 'res', id: m.id, r: await taste(m.im, m.rects, S, d)}); }
     } catch (err) { postMessage({t: m.t === 'load' ? 'fail' : 'res', id: m.id, err: String(err && err.message || err)}); }
   });
