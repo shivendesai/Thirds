@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>Thirds</title>
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0d0d0e">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -12,451 +12,116 @@
 <link rel="apple-touch-icon" href="icon-512.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--y:#ffd60a;--g:#30e37a;--ink:#fff;--glass:rgba(20,20,20,.55)}
+:root{--bg:#0d0d0e;--ink:#f3f0ea;--dim:#96928a;--line:#26262a;--card:#17171a;--red:#ff5a36;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;background:#000;color:var(--ink);font:500 15px/1.4 Inter,system-ui,-apple-system,sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
-button:focus-visible{outline:2px solid var(--y);outline-offset:3px}
+html,body{height:100%;background:var(--bg);color:var(--ink);font:400 15px/1.35 -apple-system,"SF Pro Text",system-ui,"Helvetica Neue",Arial,sans-serif;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
 #vid{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
-#view{position:fixed;inset:0;display:block;touch-action:none}
-.glass{background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#cam{position:fixed;inset:0;display:flex;flex-direction:column;padding-top:var(--st)}
+#stage{flex:1;min-height:0;display:grid;place-items:center;position:relative}
+#view{display:block;border-radius:0 0 14px 14px;touch-action:none;background:#000}
+#panel{flex:none;padding:12px 20px calc(var(--sb) + 10px);display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+#say{display:grid;grid-template-columns:minmax(0,1fr) auto auto;column-gap:8px;align-items:center;grid-template-rows:34px 20px}
+#h1{font-size:20px;font-weight:600;letter-spacing:-.015em;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#h2{color:var(--dim);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;grid-column:1/-1}
+#h1{grid-column:1}.tb{height:34px;padding:0 13px;border-radius:9px;background:var(--card);font-weight:500;font-size:14px;flex:none}
+.tb[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#dial{height:40px;position:relative;touch-action:none;cursor:ew-resize}
+#dial canvas{position:absolute;inset:0;width:100%;height:100%}
+#row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:82px}
+#thumb{width:52px;height:52px;border-radius:10px;background:var(--card) center/cover;justify-self:start;display:grid;place-items:center;color:var(--dim)}
+#shutter{width:76px;height:76px;border-radius:50%;position:relative}
+#shutter svg{position:absolute;inset:0;width:100%;height:100%;stroke-width:3;transform:rotate(-90deg)}
+#shutter .track{stroke:var(--ink)}#shutter .arc{stroke:var(--red);stroke-dasharray:226;stroke-dashoffset:226}
+#shutter i{position:absolute;inset:8px;border-radius:50%;background:var(--ink);transition:background .18s,transform .12s}
+#shutter:active i{transform:scale(.93)}
+#shutter.ready i{background:var(--red)}
+#shutter.busy .track{stroke:var(--line)}#shutter.busy .arc{animation:arc .7s linear forwards}
+@keyframes arc{to{stroke-dashoffset:0}}
+#find{justify-self:end;height:52px;min-width:86px;padding:0 18px;border-radius:14px;background:var(--red);color:#1b0500;font-weight:650;font-size:16px}
+#find.alt{background:var(--card);color:var(--ink);font-weight:500}
+#find:disabled{background:var(--card);color:var(--dim)}
+#tools{display:flex;justify-content:space-between;height:38px;margin:0 -8px}
+#tools button{padding:0 9px;color:var(--dim);font-size:13.5px;font-weight:500;display:flex;align-items:center;gap:6px;border-radius:8px}
+#tools button svg{width:19px;height:19px}
+#tools button.on{color:var(--ink)}
+#toast{position:absolute;left:50%;bottom:16px;transform:translate(-50%,8px);background:rgba(13,13,14,.86);padding:9px 15px;border-radius:10px;font-size:14px;font-weight:500;opacity:0;transition:.2s;pointer-events:none;white-space:nowrap}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:120px;font-weight:300;pointer-events:none;text-shadow:0 2px 24px rgba(0,0,0,.4)}
+#flash{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:#141416;border-radius:18px 18px 0 0;padding:18px 20px calc(var(--sb) + 18px);max-height:78vh;overflow:auto;z-index:20;transform:translateY(102%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility .26s;-webkit-overflow-scrolling:touch}
+.sheet.on{transform:none;visibility:visible}
+#shade{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:19;opacity:0;pointer-events:none;transition:opacity .2s}#shade.on{opacity:1;pointer-events:auto}
+.sheet h2{font-size:19px;font-weight:600;letter-spacing:-.01em;margin-bottom:12px}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:54px;border-top:1px solid var(--line);width:100%;text-align:left}
+.opt small{display:block;color:var(--dim);font-size:13px;line-height:1.35;margin-top:1px}
+.sw{width:46px;height:28px;border-radius:14px;background:#34343a;position:relative;flex:none;transition:.18s}.sw::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:var(--ink);transition:.18s}[aria-checked=true] .sw{background:var(--red)}[aria-checked=true] .sw::after{left:21px}
+#aikey{width:100%;height:46px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 13px;font:inherit;font-size:16px;margin:4px 0 8px;user-select:text;-webkit-user-select:text}
+.note{color:var(--dim);font-size:13px;line-height:1.45}.note a{color:var(--ink)}
+#poses{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}#poses button{background:var(--card);border-radius:12px;padding:8px 4px 10px;font-size:12.5px;color:var(--dim)}#poses button.on{color:var(--bg);background:var(--ink)}#poses canvas{display:block;margin:0 auto 4px;width:84px;height:104px}#poses button.on canvas{filter:invert(1)}
+.full{position:fixed;inset:0;background:var(--bg);z-index:10;display:flex;flex-direction:column;padding:var(--st) 0 calc(var(--sb) + 12px)}
+.bar{height:54px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;flex:none}.bar b{font-weight:600;font-size:16px}
+.ib{width:42px;height:42px;display:grid;place-items:center;border-radius:10px}.ib svg{width:22px;height:22px}.ib:disabled{opacity:.28}
+#pw{flex:1;min-height:0;display:grid;place-items:center;padding:4px 16px;position:relative}#pc{max-width:100%;max-height:100%;display:block}
+#pw{overflow:hidden}
+#tabs{display:flex;gap:22px;padding:14px 20px 0;flex:none}#tabs button{color:var(--dim);font-weight:500;font-size:15px;padding:6px 0;border-bottom:2px solid transparent}#tabs button.on{color:var(--ink);border-color:var(--red)}
+#tray{height:148px;flex:none;overflow:hidden}
+.strip{display:flex;gap:10px;overflow-x:auto;padding:14px 20px;height:100%;align-items:flex-start;scrollbar-width:none}.strip::-webkit-scrollbar{display:none}
+.look{flex:none;width:68px;text-align:left;font-size:12.5px;color:var(--dim)}.look canvas{width:68px;height:86px;border-radius:8px;display:block;margin-bottom:6px;object-fit:cover}.look.on{color:var(--ink)}.look.on canvas{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--red)}
+.pick{flex:none;height:44px;padding:0 16px;border-radius:10px;background:var(--card);font-weight:500;font-size:14px;color:var(--dim)}.pick.on{background:var(--ink);color:var(--bg)}
+.slide{padding:10px 20px 0}.slide label{display:flex;justify-content:space-between;font-size:14px;margin-bottom:2px}.slide output{color:var(--dim);font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:34px;background:none;margin:0}input[type=range]::-webkit-slider-runnable-track{height:2px;background:#3a3a40}input[type=range]::-moz-range-track{height:2px;background:#3a3a40}input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:var(--ink);margin-top:-11px}input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:50%;background:var(--ink)}
+.names{display:flex;gap:18px;overflow-x:auto;padding:8px 20px 6px;scrollbar-width:none}.names::-webkit-scrollbar{display:none}.names button{flex:none;color:var(--dim);font-size:14px;height:36px;position:relative}.names button.on{color:var(--ink);font-weight:600}.names button.set::after{content:"";position:absolute;left:50%;bottom:2px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--red)}
+#acts{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:0 20px;flex:none}#acts button{height:52px;border-radius:14px;background:var(--card);font-weight:550;font-size:16px;padding:0 22px}#acts #save{background:var(--ink);color:var(--bg);font-weight:650}
+#grid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:3px;align-content:start}#grid button{aspect-ratio:3/4;background:var(--card) center/cover}#none{padding:60px 40px;color:var(--dim);text-align:center;grid-column:1/-1}
+#start{position:fixed;inset:0;background:var(--bg);z-index:40;display:flex;flex-direction:column;justify-content:flex-end;padding:calc(var(--st) + 20px) 24px calc(var(--sb) + 24px)}
+#art{flex:1;min-height:0;display:grid;place-items:center}#art svg{width:auto;height:min(100%,400px);max-width:100%;stroke:none}
+#start h1{font-size:46px;font-weight:650;letter-spacing:-.035em;line-height:1;margin:18px 0 12px}#start p{color:var(--dim);font-size:16.5px;line-height:1.42;max-width:32ch;margin-bottom:24px}
+#go{height:58px;border-radius:15px;background:var(--red);color:#1b0500;font-weight:650;font-size:17px;width:100%}#go:disabled{background:var(--card);color:var(--dim)}
+#stat{height:20px;margin-top:12px;color:var(--dim);font-size:13px;text-align:center}#err{color:var(--red);font-size:14px;margin-bottom:12px}#err:empty{display:none}
+#dbg{position:absolute;left:8px;top:8px;font:11px/1.4 ui-monospace,monospace;white-space:pre;background:rgba(0,0,0,.6);padding:4px 6px;pointer-events:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <video id="vid" playsinline muted autoplay></video>
-<canvas id="view"></canvas>
-
-<style>
-#top{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 14px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;pointer-events:none}
-#top>*{pointer-events:auto}
-.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none}
-.ib svg{width:22px;height:22px}
-.ib.off{opacity:.45}
-#hint{padding:9px 16px;border-radius:999px;font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .2s,color .2s}
-#hint.good{background:var(--g);color:#04210f}
-#hint.go{background:var(--y);color:#1c1600}
-#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 68px);transform:translateX(-50%);padding:7px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
-#toast.on{opacity:1}
-#dbg{position:fixed;left:14px;top:calc(env(safe-area-inset-top) + 64px);font:600 11px/1.4 ui-monospace,monospace;color:#9f9;background:rgba(0,0,0,.5);padding:4px 6px;border-radius:6px;display:none;white-space:pre}
-</style>
-<div id="top">
-  <button class="ib glass" id="gridBtn" aria-label="Toggle grid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg></button>
-  <div id="hint" class="glass">Starting…</div>
-  <button class="ib glass" id="flipBtn" aria-label="Switch camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9.5 13.5a2.8 2.8 0 0 1 5-1.6M14.5 13.5a2.8 2.8 0 0 1-5 1.6"/><path d="M14.6 10.3v1.7h-1.7M9.4 16.7V15h1.7"/></svg></button>
-</div>
-<div id="toast" class="glass"></div>
-<div id="dbg"></div>
-
-<style>
-#bottom{position:fixed;left:0;right:0;bottom:0;padding:0 22px calc(env(safe-area-inset-bottom) + 18px);display:flex;flex-direction:column;align-items:center;gap:16px}
-#zooms{display:flex;gap:6px;padding:4px;border-radius:999px}
-#zooms button{min-width:40px;height:36px;border-radius:999px;font-size:13px;font-weight:700}
-#zooms button.on{background:rgba(255,255,255,.18);color:var(--y)}
-#ctrl{width:100%;max-width:420px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
-#thumb{width:52px;height:52px;border-radius:12px;overflow:hidden;border:2px solid rgba(255,255,255,.8);background:#222 center/cover;justify-self:start;visibility:hidden}
-#shutter{width:78px;height:78px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center}
-#shutter span{width:62px;height:62px;border-radius:50%;background:#fff;transition:transform .12s,background .2s}
-#shutter:active span{transform:scale(.9)}
-#shutter.good span{background:var(--g)}
-#shutter.busy span{background:#777;transform:scale(.8)}
-#best{position:fixed;right:18px;bottom:calc(env(safe-area-inset-bottom) + 176px);width:64px;height:86px;border-radius:12px;border:2px solid var(--y);background:#222 center/cover;visibility:hidden;box-shadow:0 4px 18px rgba(0,0,0,.5)}
-#best span{position:absolute;left:50%;bottom:-11px;transform:translateX(-50%);background:var(--y);color:#1c1600;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;white-space:nowrap}
-#mode{justify-self:end;font-size:12px;font-weight:700;padding:8px 12px;border-radius:999px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
-</style>
-<div id="bottom">
-  <div id="zooms" class="glass"></div>
-  <div id="ctrl">
-    <button id="thumb" aria-label="Open last photo"></button>
-    <button id="shutter" aria-label="Take photo"><span></span></button>
-    <button id="mode" class="glass" aria-label="Subject mode">Auto</button>
+<div id="cam">
+  <div id="stage"><canvas id="view" aria-label="Viewfinder"></canvas><div id="count" hidden></div><div id="toast" role="status"></div><div id="flash"></div><div id="dbg" hidden></div></div>
+  <div id="panel">
+    <div id="say"><div id="h1" aria-live="polite"></div><button class="tb" id="why" aria-pressed="false" hidden>Why</button><button class="tb" id="next" hidden>Next</button><div id="h2"></div></div>
+    <div id="dial" role="slider" aria-label="Zoom" tabindex="0"><canvas></canvas></div>
+    <div id="row"><button id="thumb" aria-label="Your photos"><svg width="22" height="22" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 16l5-5 4 4 2-2 5 4"/></svg></button>
+      <button id="shutter" aria-label="Take photo"><svg viewBox="0 0 76 76"><circle class="track" cx="38" cy="38" r="36"/><circle class="arc" cx="38" cy="38" r="36"/></svg><i></i></button>
+      <button id="find">Find</button></div>
+    <div id="tools">
+      <button id="tAr"></button><button id="tTm"></button><button id="tFl"></button><button id="tPo">Pose</button><button id="tFp">Flip</button><button id="tMo">More</button>
+    </div>
   </div>
 </div>
-<button id="best" aria-label="Open the best shot seen so far"><span>Best so far</span></button>
-<div id="flash"></div>
 
-<style>
-#sheet{position:fixed;inset:0;background:#000;display:none;flex-direction:column;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);gap:12px}
-#sheet.on{display:flex}
-#shead{display:flex;align-items:center;justify-content:space-between}
-#shead b{font-size:17px}
-.seg{display:flex;padding:3px;border-radius:999px;background:#1c1c1e;align-self:center}
-.seg button{padding:8px 16px;border-radius:999px;font-weight:700;font-size:14px;color:#aaa}
-.seg button.on{background:#3a3a3c;color:#fff}
-#looks{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
-#looks button{padding:7px 13px;border-radius:999px;font-size:13px;font-weight:700;background:#1c1c1e;color:#bbb}
-#looks button.on{background:var(--y);color:#1c1600}
-#pwrap{flex:1;min-height:0;position:relative}
-#pimg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-#pnote{text-align:center;color:#aaa;font-size:13px;min-height:18px}
-#sact{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-#sact button{height:52px;border-radius:14px;font-weight:700;font-size:16px;background:#1c1c1e}
-#sact #save{background:var(--y);color:#1c1600}
-</style>
-<div id="sheet" role="dialog" aria-label="Photo preview">
-  <div id="shead"><button class="ib" id="close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><b>Your shot</b><span style="width:44px"></span></div>
-  <div class="seg" id="seg"><button id="segB" class="on">Best shot</button><button id="segO">Full frame</button></div>
-  <div id="pwrap"><img id="pimg" alt="Captured photo"></div>
-  <div id="pnote"></div>
-  <div id="looks"></div>
-  <div id="sact"><button id="retake">Retake</button><button id="save">Save</button></div>
+<div id="shade"></div>
+<div class="sheet" id="sPose" role="dialog" aria-label="Poses"><h2>Pose guide</h2><p class="note" style="margin-bottom:12px">Pick an outline, drag it into place, and have your subject match it.</p><div id="poses"></div></div>
+<div class="sheet" id="sMore" role="dialog" aria-label="More"><h2>More</h2>
+  <div class="slide" style="padding:0 0 6px"><label>Brightness <output id="evO">0</output></label><input type="range" id="ev" min="-2" max="2" step="0.1" value="0" aria-label="Brightness"></div>
+  <div id="opts"></div>
+  <div class="opt" style="display:block;padding:12px 0 0"><div>AI scan <small>Off until you add a Google Gemini key. It sees scenes the way a person would, and takes a few seconds. Each time you tap Find, one small photo goes to Google. On their free plan they may use it to improve their products.</small></div><input id="aikey" type="password" placeholder="Paste a Gemini API key" autocomplete="off" aria-label="Gemini API key"><p class="note">Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. It’s saved only on this phone.</p></div>
 </div>
 
-<style>
-#start{position:fixed;inset:0;background:#0b0b0c;display:flex;flex-direction:column;justify-content:flex-end;padding:calc(env(safe-area-inset-top) + 24px) 26px calc(env(safe-area-inset-bottom) + 30px);gap:16px}
-#start .art{flex:1;display:grid;place-items:center;min-height:0}
-#start .art svg{width:min(78vw,340px);height:auto}
-#start h1{font-size:44px;line-height:1.05;font-weight:800;letter-spacing:-.02em}
-#start p{color:#b8b8bc;font-size:16px;max-width:36ch}
-#go{height:58px;border-radius:16px;background:var(--y);color:#1c1600;font-weight:800;font-size:17px}
-#go:disabled{opacity:.6}
-#err{color:#ff8a7a;font-size:14px;min-height:20px}
-#lstat{color:#8a8a90;font-size:13px}
-</style>
-<div id="start">
-  <div class="art"><svg viewBox="0 0 300 380"><rect width="300" height="380" rx="26" fill="#1a1a1c"/><path d="M100 0v380M200 0v380M0 127h300M0 253h300" stroke="#fff" stroke-opacity=".22" stroke-width="2"/><path d="M0 300 Q150 270 300 292 V380 H0z" fill="#2a2a2e"/><circle cx="72" cy="70" r="26" fill="#ffd60a" fill-opacity=".85"/><path d="M180 270h40l-6-22h-28z" fill="#fff" fill-opacity=".85"/><path d="M52 40h-16v16M248 40h16v16M52 330h-16v-16M248 330h16v-16" fill="none" stroke="#ffd60a" stroke-width="6" stroke-linecap="round"/><path d="M190 253h20M200 243v20" stroke="#ffd60a" stroke-width="4" stroke-linecap="round"/></svg></div>
-  <h1>Thirds</h1>
-  <p>Hold up your phone. Thirds scans the scene, finds the best shot in it, and shows you how to frame it. Every photo gets straightened, cropped and color graded.</p>
-  <div id="lstat">Loading AI models…</div>
-  <div id="err"></div>
-  <button id="go">Start camera</button>
+<div class="full" id="edit" hidden>
+  <div class="bar"><button class="ib" id="eBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div style="display:flex"><button class="ib" id="eUndo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 7L4.500 11.500 9 16M5 11.500h9a5 5 0 0 1 0 10h-2"/></svg></button><button class="ib" id="eRedo" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="M15 7l4.500 4.500L15 16M19 11.500h-9a5 5 0 0 0 0 10h2"/></svg></button></div><button class="ib" id="eDel" aria-label="Delete photo"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13"/></svg></button></div>
+  <div id="pw"><canvas id="pc" aria-label="Your photo. Hold to see the original."></canvas></div>
+  <div id="tabs"><button data-t="look">Looks</button><button data-t="light">Adjust</button><button data-t="film">Effects</button><button data-t="crop">Crop</button><button data-t="frame">Frame</button></div>
+  <div id="tray"></div>
+  <div id="acts"><button id="done">Done</button><button id="save">Save to Photos</button></div>
 </div>
+<div class="full" id="lib" hidden><div class="bar"><button class="ib" id="lBack" aria-label="Back to camera"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b>Your photos</b><button class="tb" id="lImp">Import</button><input type="file" id="file" accept="image/*" hidden></div><div id="grid"></div></div>
 
-<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.js"></script>
-<script src="engine.js"></script>
-<script>
-{
-const T = window.Thirds, $ = s => document.querySelector(s);
-const vid = $('#vid'), cv = $('#view'), cx = cv.getContext('2d');
-const hint = $('#hint'), toastEl = $('#toast'), shutter = $('#shutter'), modeBtn = $('#mode'), dbg = $('#dbg');
-const DEBUG = /debug/.test(location.search + location.hash);
-if (DEBUG) dbg.style.display = 'block';
-
-let stream = null, facing = 'environment', zoom = 1, grid = true, running = false, modelsReady = false, modelErr = null;
-let src = {x: 0, y: 0, w: 1, h: 1, s: 1}, W = 0, H = 0, dpr = 1;
-const tracker = new T.Tracker();
-let live = [], subjId = null, locked = null, sal = null;
-let sug = null, sugDraw = null, pend = null, pendN = 0, lastSearch = 0, searching = false;
-let roll = null, rollS = 0, stats = {det: 0, search: 0, fps: 0};
-let shot = null, view = 'b', look = 'natural', wasGood = false;
-let hist = [], bestSeen = null, curScore = null, curNima = 5;
-const ZOOMS = [1, 2, 3];
-const mirror = () => facing === 'user';
-
-function resize() { dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; }
-addEventListener('resize', resize); resize();
-
-let tt;
-function toast(t) { toastEl.textContent = t; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toastEl.classList.remove('on'), 1700); }
-function setHint(t, cls) { if (hint.textContent !== t) hint.textContent = t; const c = 'glass' + (cls ? ' ' + cls : ''); if (hint.className !== c) hint.className = c; }
-
-// ---------- models load in the background right away
-T.load('./', s => { $('#lstat').textContent = s; if (running) setHint(s); })
-  .then(() => { modelsReady = true; $('#lstat').textContent = 'AI ready (' + T.ep + ')'; })
-  .catch(e => { modelErr = e; $('#lstat').textContent = 'Couldn’t load the AI models: ' + e.message; });
-
-// ---------- controls
-$('#zooms').innerHTML = ZOOMS.map(z => `<button data-z="${z}" class="${z === 1 ? 'on' : ''}">${z}x</button>`).join('');
-$('#zooms').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
-  zoom = +b.dataset.z; sug = sugDraw = null; tracker.t = [];
-  document.querySelectorAll('#zooms button').forEach(x => x.classList.toggle('on', x === b));
-});
-$('#gridBtn').onclick = () => { grid = !grid; $('#gridBtn').classList.toggle('off', !grid); };
-$('#flipBtn').onclick = async () => {
-  facing = facing === 'environment' ? 'user' : 'environment'; locked = null; sug = sugDraw = null; tracker.t = []; updateMode();
-  try { await startCam(); } catch (e) { toast('Couldn’t switch camera'); }
-};
-
-async function startCam() {
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: facing}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false});
-  vid.srcObject = stream; await vid.play();
-}
-
-// ---------- level (gyro)
-function onMotion(e) {
-  const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
-  const n = Math.hypot(g.x, g.y, g.z); if (!n || Math.abs(g.z) / n > 0.8) { roll = null; return; } // phone lying flat
-  const s = g.y < 0 ? 1 : -1;                              // iOS reports gravity as -y when upright, Android +y
-  const a = Math.atan2(-s * g.x, -s * g.y) * 180 / Math.PI;  // + = phone turned clockwise
-  roll = a; rollS = rollS + (a - rollS) * 0.25;
-}
-
-$('#go').onclick = async () => {
-  const go = $('#go'), err = $('#err'); err.textContent = '';
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { err.textContent = 'This browser can’t open the camera here. Open your GitHub Pages link (https).'; return; }
-  try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) {}
-  addEventListener('devicemotion', onMotion);
-  go.disabled = true; go.textContent = 'Opening camera…';
-  try { await startCam(); }
-  catch (e) {
-    go.disabled = false; go.textContent = 'Try again';
-    err.textContent = e && e.name === 'NotAllowedError' ? 'Camera access was blocked. Allow it in your browser settings, then try again.' : 'Couldn’t open the camera (' + (e && e.name || 'error') + ').';
-    return;
-  }
-  $('#start').style.display = 'none';
-  if (!running) { running = true; requestAnimationFrame(frame); detectLoop(); }
-};
-
-// ---------- geometry
-function calcSrc() {
-  const vw = vid.videoWidth, vh = vid.videoHeight; if (!vw || !vh) return false;
-  const s = Math.max(W / vw, H / vh) * zoom, w = W / s, h = H / s;
-  src = {x: (vw - w) / 2, y: (vh - h) / 2, w, h, s}; return true;
-}
-const sx = x => (mirror() ? 1 - x : x) * W, sy = y => y * H;
-function toScr(b) { const x0 = sx(b.x0), x1 = sx(b.x1); return {x: Math.min(x0, x1), y: sy(b.y0), w: Math.abs(x1 - x0), h: sy(b.y1) - sy(b.y0)}; }
-
-// ---------- perception loop: detect every frame it can, search for the best shot a couple of times a second
-async function detectLoop() {
-  let n = 0;
-  while (running) {
-    if (!modelsReady || document.hidden || vid.readyState < 2 || $('#sheet').classList.contains('on')) { await new Promise(r => setTimeout(r, 120)); continue; }
-    const s = {...src}, t0 = performance.now();
-    try {
-      const d = await T.detect(vid, s.x, s.y, s.w, s.h, 0.3);
-      live = tracker.update(d);
-      stats.det = stats.det * .8 + (performance.now() - t0) * .2;
-      if (++n % 2 === 0 || !sal) sal = T.saliency(vid, s.x, s.y, s.w, s.h);
-      pickSubject();
-      if (!searching && performance.now() - lastSearch > 450) { searching = true; runSearch(s).finally(() => { searching = false; }); }
-    } catch (e) { console.warn(e); await new Promise(r => setTimeout(r, 300)); }
-    await new Promise(r => setTimeout(r, 0));
-  }
-}
-function pickSubject() {
-  if (locked) {
-    const t = tracker.t.find(t => t.id === locked);
-    if (!t || t.miss > 6) { locked = null; toast('Lost it — back to auto'); updateMode(); } else { subjId = locked; return; }
-  }
-  let best = null, bs = 0;
-  for (const t of live) {
-    const a = (t.x1 - t.x0) * (t.y1 - t.y0); if (a < .004) continue;
-    let s = t.conf * Math.min(a, .3) / .3 * (a > .7 ? .5 : 1);
-    if (t.id === subjId) s *= 1.5;
-    if (s > bs) { bs = s; best = t; }
-  }
-  subjId = best ? best.id : null;
-}
-async function runSearch(s) {
-  if (!sal) return;
-  const t0 = performance.now();
-  const dets = subjFirst(live);
-  const top = await T.search(vid, s.x, s.y, s.w, s.h, dets, sal, {});
-  lastSearch = performance.now(); stats.search = stats.search * .7 + (lastSearch - t0) * .3;
-  const b = top[0]; if (!b) return;
-  const now = performance.now();
-  curScore = b.total; curNima = b.nima; hist.push([now, b.total]); hist = hist.filter(h => now - h[0] < 8000);
-  // remember the best view seen in the last ~10 s (older ones slowly lose priority)
-  const eff = v => v.score - (now - v.t) / 1000 * 0.12;
-  if (!bestSeen || b.total > eff(bestSeen)) {
-    const c = document.createElement('canvas'); c.width = Math.round(s.w); c.height = Math.round(s.h);
-    const g = c.getContext('2d'); if (mirror()) { g.translate(c.width, 0); g.scale(-1, 1); }
-    g.drawImage(vid, s.x, s.y, s.w, s.h, 0, 0, c.width, c.height);
-    bestSeen = {t: now, score: b.total, r: b.r, c, roll: roll == null ? 0 : rollS};
-    showBest();
-  }
-  if (!sug) { sug = {r: b.r, total: b.total}; return; }
-  const same = top.find(t => T.iouR(t.r, sug.r) > 0.7);
-  if (T.iouR(b.r, sug.r) > 0.7) { sug = {r: b.r, total: b.total}; pend = null; return; }
-  // only jump to a different framing if it's clearly better twice in a row
-  const margin = b.total - (same ? same.total : -1e9);
-  if (margin > 0.5) {
-    if (pend && T.iouR(pend, b.r) > 0.6) { if (++pendN >= 2) { sug = {r: b.r, total: b.total}; pend = null; } }
-    else { pend = b.r; pendN = 1; }
-  } else if (same) sug = {r: same.r, total: same.total};
-}
-function showBest() {
-  const el = $('#best'), k = 120 / Math.max(bestSeen.c.width, bestSeen.c.height), t = document.createElement('canvas');
-  t.width = bestSeen.c.width * k; t.height = bestSeen.c.height * k; t.getContext('2d').drawImage(bestSeen.c, 0, 0, t.width, t.height);
-  el.style.backgroundImage = `url(${t.toDataURL('image/jpeg', .6)})`; el.style.visibility = 'visible';
-}
-function recentRank() { // where the current view ranks among what you've pointed at in the last 8 s (1 = best)
-  if (curScore == null || hist.length < 6) return 1;
-  return hist.filter(h => h[1] <= curScore).length / hist.length;
-}
-function subjFirst(ts) {
-  const a = ts.slice().sort((p, q) => (q.id === subjId) - (p.id === subjId) || q.conf - p.conf);
-  return a.map(t => ({x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, conf: t.conf, cls: t.cls, id: t.id}));
-}
-
-// ---------- drawing
-function rr(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r); cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath(); }
-function brackets(x, y, w, h, L, col) {
-  cx.strokeStyle = col; cx.lineWidth = 4; cx.lineCap = 'round'; cx.beginPath();
-  for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
-    cx.moveTo(px + dx * L, py); cx.lineTo(px, py); cx.lineTo(px, py + dy * L);
-  }
-  cx.stroke();
-}
-let lastT = 0;
-function frame(t) {
-  requestAnimationFrame(frame);
-  stats.fps = stats.fps * .9 + (1000 / Math.max(1, t - lastT)) * .1; lastT = t;
-  if (!calcSrc()) return;
-  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (mirror()) { cx.save(); cx.translate(W, 0); cx.scale(-1, 1); }
-  cx.drawImage(vid, src.x, src.y, src.w, src.h, 0, 0, W, H);
-  if (mirror()) cx.restore();
-
-  if (grid) {
-    cx.strokeStyle = 'rgba(255,255,255,.3)'; cx.lineWidth = 1; cx.beginPath();
-    for (const f of [1 / 3, 2 / 3]) { cx.moveTo(W * f, 0); cx.lineTo(W * f, H); cx.moveTo(0, H * f); cx.lineTo(W, H * f); }
-    cx.stroke();
-  }
-  // level line
-  if (roll != null) {
-    const lv = Math.abs(rollS) < 1.2, a = -rollS * Math.PI / 180, L = Math.min(W, H) * .22;
-    cx.save(); cx.translate(W / 2, H / 2); cx.rotate(a);
-    cx.strokeStyle = lv ? 'rgba(48,227,122,.95)' : 'rgba(255,255,255,.85)'; cx.lineWidth = 2;
-    cx.beginPath(); cx.moveTo(-L, 0); cx.lineTo(-14, 0); cx.moveTo(14, 0); cx.lineTo(L, 0); cx.stroke(); cx.restore();
-    if (!lv) { cx.strokeStyle = 'rgba(255,255,255,.35)'; cx.beginPath(); cx.moveTo(W / 2 - L, H / 2); cx.lineTo(W / 2 - L * .6, H / 2); cx.moveTo(W / 2 + L * .6, H / 2); cx.lineTo(W / 2 + L, H / 2); cx.stroke(); }
-  }
-  // other objects (tap to lock)
-  for (const d of live) {
-    if (d.id === subjId) continue;
-    const r = toScr(d); cx.strokeStyle = 'rgba(255,255,255,.4)'; cx.lineWidth = 1.5; rr(r.x, r.y, r.w, r.h, 10); cx.stroke();
-  }
-  // suggested framing: animate toward the latest best shot
-  if (sug) {
-    const r = sug.r;
-    sugDraw = sugDraw ? sugDraw.map((v, i) => v + (r[i] - v) * .18) : r.slice();
-  }
-  const subj = live.find(d => d.id === subjId);
-  if (!modelsReady) { setHint(modelErr ? 'AI didn’t load — tap to retry' : 'Loading the shot finder…'); shutter.classList.remove('good'); return; }
-
-  let good = false;
-  if (sugDraw) {
-    const [a, b, c, d] = sugDraw, s = c - a, mx = (a + c) / 2, my = (b + d) / 2;
-    const framed = s > .95 && Math.abs(mx - .5) < .03 && Math.abs(my - .5) < .03 && (roll == null || Math.abs(rollS) < 2);
-    good = framed && recentRank() >= .8 && curNima >= 4.4;
-    const col = good ? '#30e37a' : '#ffd60a';
-    if (s < .985) {
-      const x0 = sx(mirror() ? c : a), y0 = sy(b), w = Math.abs(sx(c) - sx(a)), h = sy(d) - y0;
-      cx.fillStyle = 'rgba(0,0,0,.32)'; cx.beginPath(); cx.rect(0, 0, W, H); cx.rect(x0, y0, w, h); cx.fill('evenodd');
-      brackets(x0, y0, w, h, Math.min(w, h) * .12, col);
-    } else brackets(10, 10, W - 20, H - 20, 34, col);
-    // hint: how to move so the best shot fills the screen
-    if (good) setHint('That’s the shot — take it', 'good');
-    else if (framed) setHint(curNima < 4.4 ? 'Keep looking for a subject' : 'Keep scanning ↔', 'go');
-    else {
-      const dx = (mx - .5) * (mirror() ? -1 : 1), dy = my - .5, parts = [];
-      if (Math.abs(dx) > .03) parts.push([Math.abs(dx), dx > 0 ? 'Pan right →' : 'Pan left ←']);
-      if (Math.abs(dy) > .03) parts.push([Math.abs(dy), dy > 0 ? 'Tilt down ↓' : 'Tilt up ↑']);
-      if (s < .95) parts.push([(1 - s) * .6, 'Step closer']);
-      if (roll != null && Math.abs(rollS) > 2) parts.push([Math.abs(rollS) / 40, 'Level it']);
-      parts.sort((p, q) => q[0] - p[0]);
-      setHint(parts.slice(0, 2).map(p => p[1]).join(' · ') || 'Almost…', 'go');
-    }
-  } else setHint(live.length ? 'Finding the best shot…' : 'Scanning…');
-  if (good && !wasGood && navigator.vibrate) navigator.vibrate(15);
-  wasGood = good; shutter.classList.toggle('good', good);
-
-  // main subject
-  if (subj) {
-    const r = toScr(subj), col = '#ffd60a';
-    cx.lineWidth = 2.5; cx.strokeStyle = col; rr(r.x, r.y, r.w, r.h, 12); cx.stroke();
-    cx.font = '700 12px Inter,system-ui,sans-serif';
-    const lab = (locked ? '● ' : '') + T.CLS[subj.cls], lw = cx.measureText(lab).width + 14, ly = r.y - 26 < 70 ? Math.min(r.y + r.h + 6, H - 220) : r.y - 26;
-    cx.fillStyle = col; rr(r.x, ly, lw, 20, 10); cx.fill(); cx.fillStyle = '#111'; cx.fillText(lab, r.x + 7, ly + 14);
-  }
-  if (DEBUG) dbg.textContent = `${T.ep} fps ${stats.fps.toFixed(0)}\ndetect ${stats.det.toFixed(0)}ms search ${stats.search.toFixed(0)}ms\nobjs ${live.length} roll ${roll == null ? '-' : rollS.toFixed(1)}\nyolo ${T.tYolo && T.tYolo.toFixed(0)} nima ${T.tNima && T.tNima.toFixed(0)}`;
-}
-hint.onclick = () => { if (modelErr) location.reload(); };
-
-// tap a box to lock onto it, tap empty space to go back to auto
-cv.addEventListener('click', e => {
-  const x = e.clientX, y = e.clientY;
-  const hit = live.slice().sort((a, b) => (a.x1 - a.x0) * (a.y1 - a.y0) - (b.x1 - b.x0) * (b.y1 - b.y0))
-    .find(d => { const r = toScr(d); return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; });
-  if (hit) { locked = hit.id; subjId = hit.id; sug = null; toast('Framing around the ' + T.CLS[hit.cls]); }
-  else if (locked) { locked = null; toast('Auto mode'); }
-  updateMode();
-});
-function updateMode() { const t = locked && tracker.t.find(t => t.id === locked); modeBtn.textContent = t ? 'Locked: ' + T.CLS[t.cls] : 'Auto'; }
-modeBtn.onclick = () => { if (locked) { locked = null; toast('Auto mode'); } else toast('Tap something to frame around it'); updateMode(); };
-
-// ---------- capture: straighten, re-search at full quality, crop, grade
-function straighten(c, deg) {
-  const a = deg * Math.PI / 180, w = c.width, h = c.height;
-  const k = 1 / (Math.cos(Math.abs(a)) + Math.max(w / h, h / w) * Math.sin(Math.abs(a)));
-  const o = document.createElement('canvas'); o.width = Math.round(w * k); o.height = Math.round(h * k);
-  const g = o.getContext('2d'); g.translate(o.width / 2, o.height / 2); g.rotate(a); g.drawImage(c, -w / 2, -h / 2);
-  return o;
-}
-function sub(c, r) {
-  const o = document.createElement('canvas'), x = Math.round(r[0] * c.width), y = Math.round(r[1] * c.height);
-  o.width = Math.round((r[2] - r[0]) * c.width); o.height = Math.round((r[3] - r[1]) * c.height);
-  o.getContext('2d').drawImage(c, x, y, o.width, o.height, 0, 0, o.width, o.height); return o;
-}
-shutter.onclick = () => {
-  if (!vid.videoWidth || shutter.classList.contains('busy')) return;
-  const c = document.createElement('canvas'); c.width = Math.round(src.w); c.height = Math.round(src.h);
-  const g = c.getContext('2d'); if (mirror()) { g.translate(c.width, 0); g.scale(-1, 1); }
-  g.drawImage(vid, src.x, src.y, src.w, src.h, 0, 0, c.width, c.height);
-  const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = '.8'; requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = '0'; });
-  process(c, roll == null ? 0 : rollS);
-};
-$('#best').onclick = () => { if (bestSeen && !shutter.classList.contains('busy')) process(bestSeen.c, bestSeen.roll); };
-async function process(c, rl) {
-  shutter.classList.add('busy');
-  const straightened = Math.abs(rl) > .6 && Math.abs(rl) < 12;
-  if (straightened) c = straighten(c, rl);
-  let best = [0, 0, 1, 1], info = '';
-  if (modelsReady) {
-    try {
-      const k = Math.min(1, 720 / Math.max(c.width, c.height)), sm = document.createElement('canvas');
-      sm.width = Math.round(c.width * k); sm.height = Math.round(c.height * k); sm.getContext('2d').drawImage(c, 0, 0, sm.width, sm.height);
-      const d = await T.detect(sm, 0, 0, sm.width, sm.height, 0.3), S = T.saliency(sm, 0, 0, sm.width, sm.height);
-      const lockT = locked && tracker.t.find(t => t.id === locked);
-      if (lockT) d.sort((p, q) => T.iou(q, lockT) - T.iou(p, lockT));
-      const top = await T.search(sm, 0, 0, sm.width, sm.height, d, S, {fine: true});
-      if (top[0]) best = top[0].r;
-    } catch (e) { console.warn(e); }
-  }
-  const s = best[2] - best[0];
-  info = (s < .99 ? `Cropped to the best ${Math.round(s * 100)}% of the frame` : 'Kept the full frame — it was already the best shot') + (straightened ? ` · straightened ${Math.abs(rl).toFixed(1)}°` : '');
-  shot = {full: c, best: s < .99 ? sub(c, best) : c, info, cache: {}};
-  look = 'natural'; view = 'b';
-  const th = $('#thumb'); th.style.backgroundImage = `url(${shot.best.toDataURL('image/jpeg', .5)})`; th.style.visibility = 'visible';
-  shutter.classList.remove('busy');
-  openSheet();
-}
-const LOOKS = [['natural', 'Natural'], ['vivid', 'Vivid'], ['warm', 'Warm'], ['mono', 'Mono'], ['none', 'Original']];
-$('#looks').innerHTML = LOOKS.map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
-$('#looks').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { look = b.dataset.k; render(); } });
-function render() {
-  const base = view === 'b' ? shot.best : shot.full, key = view + look;
-  if (!shot.cache[key]) shot.cache[key] = T.grade(base, look);
-  shot.out = shot.cache[key];
-  $('#pimg').src = shot.out.toDataURL('image/jpeg', .9);
-  $('#segB').classList.toggle('on', view === 'b'); $('#segO').classList.toggle('on', view === 'o');
-  document.querySelectorAll('#looks button').forEach(b => b.classList.toggle('on', b.dataset.k === look));
-  $('#pnote').textContent = view === 'b' ? shot.info : 'The whole frame, as the camera saw it';
-}
-function openSheet() { $('#sheet').classList.add('on'); render(); }
-function closeSheet() { $('#sheet').classList.remove('on'); }
-$('#segB').onclick = () => { view = 'b'; render(); };
-$('#segO').onclick = () => { view = 'o'; render(); };
-$('#close').onclick = closeSheet; $('#retake').onclick = closeSheet;
-$('#thumb').onclick = () => shot && openSheet();
-$('#save').onclick = async () => {
-  const blob = await new Promise(r => shot.out.toBlob(r, 'image/jpeg', .93));
-  const file = new File([blob], 'thirds-' + Date.now() + '.jpg', {type: 'image/jpeg'});
-  if (navigator.canShare && navigator.canShare({files: [file]})) {
-    try { await navigator.share({files: [file]}); return; } catch (e) { if (e.name === 'AbortError') return; }
-  }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Saved');
-};
-document.addEventListener('visibilitychange', () => { if (!document.hidden && stream && vid.paused) vid.play().catch(() => {}); });
-// test hook: lets an automated test drive the app with a video file instead of a camera
-window.__thirds = {useVideo: async url => { vid.srcObject = null; vid.src = url; vid.loop = true; await vid.play(); $('#start').style.display = 'none'; if (!running) { running = true; requestAnimationFrame(frame); detectLoop(); } }, state: () => ({modelsReady, ep: T.ep, live: live.length, sug: sug && sug.r, hint: hint.textContent, stats})};
-}
-</script>
+<div id="start"><div id="art"><svg viewBox="0 0 300 380" aria-hidden="true"><rect width="300" height="380" rx="10" fill="#17171a"/><path d="M0 262h300" stroke="#3a3a40" stroke-width="1.500"/><path d="M196 262v-96M196 166c-14-10-28-8-36 2M196 166c14-10 28-8 36 2M196 166c-6-14-18-20-30-18M196 166c6-14 18-20 30-18M66 262v-54M66 208c-9-6-18-5-23 2M66 208c9-6 18-5 23 2" stroke="#55555c" stroke-width="4" fill="none" stroke-linecap="round"/><circle cx="236" cy="236" r="13" fill="#ff5a36"/><g stroke="#f3f0ea" stroke-width="3" fill="none" stroke-linecap="square"><path d="M146 128v-18h18M254 110h18v18M272 272v18h-18M164 290h-18v-18"/></g><path d="M150 190l42 8" stroke="#f3f0ea" stroke-width="1.500"/><circle cx="150" cy="190" r="4" fill="#f3f0ea"/></svg></div>
+  <h1>Thirds</h1><p>Point your phone at anything. Thirds finds the photo hiding in it, then walks you into the frame.</p><div id="err" role="alert"></div><button id="go">Open camera</button><div id="stat">Loading the shot finder</div></div>
+<script src="track.js"></script><script src="fx.js"></script><script src="poses.js"></script><script src="app.js"></script>
 </body>
 </html>

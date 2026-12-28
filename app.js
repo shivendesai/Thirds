@@ -1,0 +1,272 @@
+/* Thirds: camera, guidance, editor, library */
+{
+'use strict';
+const $ = s => document.querySelector(s), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const vid = $('#vid'), view = $('#view'), g = view.getContext('2d'), RED = '#ff5a36', INK = '#f3f0ea', DEBUG = /debug/.test(location.search);
+const store = {get(k, d) { try { const v = localStorage.getItem('thirds.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('thirds.' + k, JSON.stringify(v)); } catch (e) {} }};
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), sleep = ms => new Promise(r => setTimeout(r, ms)), ease = t => 1 - Math.pow(1 - t, 3);
+const RATIOS = {'3:4': 3 / 4, '4:5': 4 / 5, '1:1': 1, '9:16': 9 / 16};
+const set = {ar: store.get('ar', '3:4'), timer: 0, grid: store.get('grid', true), level: store.get('level', true), auto: store.get('auto', false), edit: store.get('edit', true), straight: store.get('straight', true), hires: store.get('hires', true), key: store.get('key', '')};
+
+// ---------- worker
+let W = null, ready = false, wid = 0, winfo = {}; const wait = new Map();
+function bootWorker() {
+  try { W = new Worker('worker.js'); } catch (e) { return $('#stat').textContent = 'This browser can’t run the shot finder.'; }
+  W.onerror = e => { $('#stat').textContent = 'The shot finder didn’t load. Check your connection and reopen.'; };
+  W.onmessage = e => { const m = e.data; if (m.t === 'progress') $('#stat').textContent = `Loading the shot finder, ${Math.round(m.v * 100)}%`; else if (m.t === 'ready') { ready = true; winfo = m; $('#stat').textContent = 'Shot finder ready'; words(); } else if (m.t === 'fail') { $('#stat').textContent = 'The shot finder didn’t load: ' + m.err; } else if (m.t === 'res') { const p = wait.get(m.id); wait.delete(m.id); if (p) m.err ? p[1](new Error(m.err)) : p[0](m.r); } };
+  W.postMessage({t: 'load'});
+}
+const ask = (m, tr) => new Promise((a, b) => { m.id = ++wid; wait.set(m.id, [a, b]); W.postMessage(m, tr || []); });
+
+// ---------- camera and lenses
+let stream = null, track = null, facing = 'environment', caps = {}, lens = {base: 1, min: 1, max: 1, hw: 1, can: false}, zoom = 1, torch = false, running = false;
+let hwWant = 1, hwBusy = false, hwJump = null, hwT = 0;
+async function openCam() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  const size = {width: {ideal: 1920}, height: {ideal: 1440}}; stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: facing}, ...size}});
+  if (facing === 'environment') { // prefer the combined lens on phones that have one: it reaches from ultra-wide to tele
+    try { const d = (await navigator.mediaDevices.enumerateDevices()).filter(x => x.kind === 'videoinput'), cur = stream.getVideoTracks()[0].label, best = d.find(x => /triple/i.test(x.label)) || d.find(x => /dual wide/i.test(x.label)); if (best && best.label !== cur) { stream.getTracks().forEach(t => t.stop()); try { stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {deviceId: {exact: best.deviceId}, ...size}}); } catch (e) { stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: facing}, ...size}}); } } } catch (e) {}
+  }
+  track = stream.getVideoTracks()[0]; vid.srcObject = stream; await vid.play().catch(() => {}); caps = track.getCapabilities ? track.getCapabilities() : {}; torch = false;
+  const z = caps.zoom, wideNoZoom = !z && facing === 'environment' && /triple|dual wide|ultra wide/i.test(track.label); lens = {base: wideNoZoom ? .5 : 1, can: !!(z && z.max > z.min), min: z ? z.min : wideNoZoom ? .5 : 1, max: z ? z.max : wideNoZoom ? .5 : 1, hw: 1};
+  if (!lens.can) lens.hw = lens.min; else { lens.min = Math.max(.4, z.min); const s = track.getSettings ? track.getSettings().zoom : 0; lens.hw = s || 1; }
+  track.onended = () => { if (running) toast('Camera stopped. Tap Flip to restart it.'); };
+  if (lens.can) await setHw(lens.min, true); zoom = zTo = lens.min; stop(); tools(); drawDial();
+}
+const zMax = () => Math.max(lens.min * 2, Math.min(8, lens.max * 4, lens.min * 16));
+async function setHw(z, now) { // real lens zoom; the preview crop covers the difference
+  z = clamp(z, lens.min, lens.max); hwWant = z; if (hwBusy || !lens.can || Math.abs(z - lens.hw) < .01) return; hwBusy = true; const from = lens.hw;
+  try { hwJump = now ? null : {k: z / from, to: z, t: performance.now() + 700}; await track.applyConstraints({advanced: [{zoom: z}]}); if (now || !tk.on) { hwJump = null; lens.hw = z; } }
+  catch (e) { hwJump = null; lens.can = false; } hwBusy = false; if (Math.abs(hwWant - (hwJump ? hwJump.to : lens.hw)) > .01) setHw(hwWant);
+}
+let zTo = 1, zAnim = null;
+function zoomTo(z, ms = 0) { z = clamp(z, lens.min, zMax()); zTo = z; if (ms) zAnim = {a: zoom, b: z, t0: performance.now(), ms}; else { zAnim = null; zoom = z; } hwT = performance.now() + ms + 160; drawDial(); }
+
+// ---------- layout
+let VW = 0, VH = 0, dpr = 1;
+function layout() { const st = $('#stage').getBoundingClientRect(), r = RATIOS[set.ar]; VW = Math.min(st.width, st.height * r); VH = VW / r; dpr = Math.min(devicePixelRatio || 1, 2.5); view.style.width = VW + 'px'; view.style.height = VH + 'px'; view.width = Math.round(VW * dpr); view.height = Math.round(VH * dpr); drawDial(); }
+addEventListener('resize', () => { layout(); if (cur) paint(); });
+function raw() { const w = vid.videoWidth, h = vid.videoHeight; if (!w || !h) return null; const r = RATIOS[set.ar]; const s = w / h > r ? {w: h * r, h} : {w, h: w / r}; return {x: (w - s.w) / 2, y: (h - s.h) / 2, ...s}; } // biggest crop of the sensor picture in the chosen shape
+const dig = () => Math.max(1, zoom / lens.hw), mir = () => facing === 'user';
+
+// ---------- words
+let toastT; function toast(t, ms = 1900) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), ms); }
+function put(a, b) { if ($('#h1').textContent !== a) $('#h1').textContent = a; if ($('#h2').textContent !== b) $('#h2').textContent = b; }
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+
+// ---------- the flow: idle -> scan -> guide -> zoom -> ready
+const tk = new Tracker(); let mode = 'idle', plan = null, pick = 0, tgt = null, seen = [], ruled = [], scanT0 = 0, dirTxt = '', alignT = 0, whyOn = false, drag = null, readyT = 0, follow = {x: 0, y: 0, t: 0, busy: false}, scanNo = 0;
+function stop() { mode = 'idle'; tgt = null; plan = null; tk.on = false; seen = []; ruled = []; whyOn = false; hwJump = null; scanNo++; words(); }
+function words() {
+  const f = $('#find'), many = plan && plan.shots.length > 1; $('#next').hidden = !(many && (mode === 'guide' || mode === 'ready')); $('#why').hidden = !(plan && (mode === 'guide' || mode === 'ready')); $('#why').setAttribute('aria-pressed', whyOn); $('#shutter').classList.toggle('ready', mode === 'ready');
+  f.textContent = mode === 'idle' ? 'Find' : mode === 'ready' ? 'Again' : 'Cancel'; f.classList.toggle('alt', mode !== 'idle'); f.disabled = mode === 'idle' && !ready;
+  if (mode === 'idle') put('Point at anything', ready ? 'Tap Find, or draw a frame on the picture' : 'Shot finder is loading. You can still shoot.');
+  else if (mode === 'scan') put('Looking around', seen.length ? seen.length + (seen.length === 1 ? ' thing' : ' things') + ' spotted' : 'Hold steady for a second');
+  else if (mode === 'draw') put('Drag to size it', 'Let go and the frame sticks to the scene');
+  else if (mode === 'guide') put(tk.lost > 12 ? 'Lost the scene' : dirTxt || 'Almost there', tk.lost > 12 ? 'Swing back, or cancel and scan again' : tgt.sub);
+  else if (mode === 'zoom') put('Zooming in', tgt.sub);
+  else if (mode === 'ready') put(dirTxt || 'Lined up. Take it.', tgt.sub);
+}
+function aim(r, label, tip, hero) { tgt = {cx: (r[0] + r[2]) / 2, cy: (r[1] + r[3]) / 2, s: r[2] - r[0], label, sub: tip || '', hero, born: performance.now()}; follow = {x: 0, y: 0, t: 0, busy: false}; mode = 'guide'; dirTxt = ''; alignT = 0; words(); }
+function grabFrame(max) { const R = raw(), k = Math.min(1, max / Math.max(R.w, R.h)), c = FX.canvas(R.w * k, R.h * k); c.getContext('2d').drawImage(vid, R.x, R.y, R.w, R.h, 0, 0, c.width, c.height); return c; }
+
+async function find() {
+  if (!ready || !raw()) return; const no = ++scanNo; if (zoom > lens.min * 1.05 || lens.hw > lens.min * 1.02) { zoomTo(lens.min, 260); mode = 'scan'; seen = []; scanT0 = performance.now(); words(); await sleep(300); if (lens.can) { await setHw(lens.min, true); await sleep(180); } if (no !== scanNo) return; }
+  mode = 'scan'; plan = null; tgt = null; seen = []; ruled = []; whyOn = false; scanT0 = performance.now(); words();
+  const c = grabFrame(960), R = raw(); tk.start(tk.grab(vid, R.x, R.y, R.w, R.h)); let res;
+  try {
+    const cl = set.key ? aiScan(c).catch(e => { toast(e.message || 'AI scan failed. Using the built-in finder.', 3200); return null; }) : null, im = await createImageBitmap(c); res = await ask({t: 'scan', im, opt: {minS: Math.max(.24, lens.min / zMax())}}, [im]); if (no !== scanNo) return;
+    seen = res.seen; words(); if (cl) { const a = await Promise.race([cl, sleep(12000).then(() => { toast('AI scan took too long. Using the built-in finder.', 3200); return null; })]); if (no !== scanNo) return; if (a) { res.shots = [...a.shots, ...res.shots].slice(0, 3); if (a.out.length) res.out = a.out; if (a.seen.length) res.seen = a.seen; res.ai = true; } }
+  } catch (e) { if (no !== scanNo) return; stop(); toast('Couldn’t scan that. Try again.'); console.warn(e); return; }
+  if (!res.shots.length) { stop(); toast('Nothing stands out here. Try another angle.', 2600); return; }
+  seen = res.seen; words(); await sleep(clamp(750 - (performance.now() - scanT0) + 450, 300, 900)); if (no !== scanNo) return; ruled = res.out; plan = res; pick = 0; const s = res.shots[0]; aim(s.r, s.label, s.tip, s.hero); if (DEBUG) console.log(JSON.stringify(res.ms), s.label);
+}
+function choose(i) { pick = i; const s = plan.shots[i]; ruled = i ? [] : plan.out; whyOn = false; zoomTo(lens.min, 240); aim(s.r, s.label, s.tip, s.hero); }
+
+// optional: a cloud vision model reads the scene the way a person would (label, frame, reason)
+let aiModel = null;
+async function aiScan(c) {
+  const H = {'x-goog-api-key': set.key, 'content-type': 'application/json'}, U = 'https://generativelanguage.googleapis.com/v1beta/';
+  if (!aiModel) { const r = await fetch(U + 'models?pageSize=200', {headers: H}); if (!r.ok) throw new Error(r.status === 429 ? 'AI scan hit its free limit. Using the built-in finder.' : r.status === 400 || r.status === 403 ? 'That Gemini key didn’t work. Using the built-in finder.' : 'AI scan is unavailable. Using the built-in finder.'); const m = ((await r.json()).models || []).map(x => x.name.replace('models/', '')).filter(n => /^gemini-[\d.]+-flash$/.test(n)).sort((a, b) => parseFloat(b.slice(7)) - parseFloat(a.slice(7))); aiModel = m[0] || 'gemini-flash-latest'; }
+  const pt = {type: 'OBJECT', properties: {text: {type: 'STRING'}, x: {type: 'INTEGER'}, y: {type: 'INTEGER'}}, required: ['text', 'x', 'y']}, list = {type: 'ARRAY', items: pt}, shot = {type: 'OBJECT', properties: {label: {type: 'STRING'}, box_2d: {type: 'ARRAY', items: {type: 'INTEGER'}}, tip: {type: 'STRING'}, why: list}, required: ['label', 'box_2d', 'tip', 'why']};
+  const prompt = `You are a photographer standing in this wide view (${set.ar} portrait frame). Find the photograph hiding in it. First list the subjects. Then discard clutter: things cut by the edge, bins, signs, random parked cars. Then choose one strong frame, usually much tighter than the full view (20 to 70 percent of its width), using light, a clear subject, thirds, horizon placement and clean edges. Give a second, different frame as an alternative.
+Coordinates are integers 0-1000 of the whole image. box_2d is [ymin,xmin,ymax,xmax] and its width and height in these units must be equal. label: 2 to 4 specific lowercase words. tip: one short coaching sentence, under 9 words. why: up to 3 points inside the box, each a 2 to 4 word reason. seen: up to 6 subjects. skip: up to 3 things you ruled out.`;
+  const r = await fetch(`${U}models/${aiModel}:generateContent`, {method: 'POST', headers: H, body: JSON.stringify({contents: [{parts: [{inline_data: {mime_type: 'image/jpeg', data: c.toDataURL('image/jpeg', .8).split(',')[1]}}, {text: prompt}]}], generationConfig: {responseMimeType: 'application/json', responseSchema: {type: 'OBJECT', properties: {seen: list, skip: list, shots: {type: 'ARRAY', items: shot}}, required: ['seen', 'skip', 'shots']}}})});
+  if (!r.ok) throw new Error(r.status === 429 ? 'AI scan hit its free limit. Using the built-in finder.' : 'AI scan is unavailable. Using the built-in finder.');
+  const j = JSON.parse((await r.json()).candidates[0].content.parts.map(p => p.text || '').join('')), P = q => ({x0: q.x / 1000 - .03, x1: q.x / 1000 + .03, y0: q.y / 1000 - .03, y1: q.y / 1000 + .03, label: String(q.text).slice(0, 28), why: String(q.text).slice(0, 28), kind: ''});
+  const shots = (j.shots || []).filter(s => s.box_2d && s.box_2d.length === 4).map(s => { const [a, b, d, e] = s.box_2d.map(v => v / 1000), w = clamp(Math.max(d - a, e - b), .2, .92), x = clamp((b + e) / 2 - w / 2, 0, 1 - w), y = clamp((a + d) / 2 - w / 2, 0, 1 - w); return {r: [x, y, x + w, y + w], label: String(s.label).slice(0, 34), tip: String(s.tip).slice(0, 60), why: (s.why || []).slice(0, 3).map(q => ({k: 'hero', x: (q.x / 1000 - x) / w, y: (q.y / 1000 - y) / w, text: String(q.text).slice(0, 26)})).filter(q => q.x > 0 && q.x < 1 && q.y > 0 && q.y < 1)}; });
+  if (!shots.length) throw new Error('AI scan found nothing. Using the built-in finder.'); return {shots, seen: (j.seen || []).slice(0, 6).map(P), out: (j.skip || []).slice(0, 3).map(P)};
+}
+
+// where the target sits right now, in viewfinder fractions
+function where() { const [u, v] = tk.map(tgt.cx + follow.x, tgt.cy + follow.y), d = dig(); return {x: (u - .5) * d + .5, y: (v - .5) * d + .5, s: tgt.s * tk.scale * d}; }
+function onView(x, y) { const [u, v] = tk.map(x, y), d = dig(); return [((u - .5) * d + .5), ((v - .5) * d + .5)]; }
+function guide(now) {
+  if (!tgt || !tk.on || tk.lost) { if (tk.lost > 12) { dirTxt = ''; if (mode === 'ready' && tk.lost > 40) { mode = 'guide'; } words(); } return; }
+  const p = where(), ex = (p.x - .5) / p.s, ey = (p.y - .5) / p.s, ax = Math.abs(ex), ay = Math.abs(ey) * 1.0, far = Math.max(ax, ay), m = mir() ? -1 : 1, H = ex * m > 0 ? 'right' : 'left', Vv = ey > 0 ? 'down' : 'up';
+  const th = mode === 'ready' ? .13 : .09; let t = ''; if (ax > th && ay > th && Math.min(ax, ay) > Math.max(ax, ay) * .38) t = `Move ${H} and ${Vv}`; else if (far > th) t = `Move ${ax > ay ? H : Vv}`; if (t && far < .3) t += ' a touch'; const lvl = roll != null && Math.abs(rollS) > 2.5 && Math.abs(rollS) < 25;
+  if (!t && lvl) t = `Turn the phone ${rollS > 0 ? 'left' : 'right'} a touch`; if (t !== dirTxt) { dirTxt = t; words(); }
+  if (mode === 'guide') { if (far < .17) { alignT = alignT || now; if (now - alignT > 130 && now - tgt.born > 950) { mode = 'zoom'; tgt.z = clamp(lens.hw / (tgt.s * tk.scale), lens.min, zMax()); zoomTo(tgt.z, 480); buzz(12); words(); } } else alignT = 0; }
+  else if (mode === 'zoom') { if (!zAnim) { mode = 'ready'; readyT = now; dirTxt = ''; buzz([10, 40, 16]); words(); } }
+  else if (mode === 'ready') { if (far > .95) { mode = 'guide'; alignT = 0; zoomTo(lens.min, 300); words(); } else if (set.auto && far < .1 && !shooting && now - readyT > 700 && Math.hypot(tk.V.x, tk.V.y) < .7) { readyT = 1e15; shoot(); } }
+}
+const buzz = p => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} };
+async function followSubject(now) { // people, animals and cars move on their own: nudge the frame along with them
+  if (!tgt || !tgt.hero || !(tgt.hero.kind === 'life' || tgt.hero.kind === 'vehicle') || follow.busy || !(mode === 'guide' || mode === 'ready') || now - follow.t < Math.max(450, winfo.tDet * 3) || winfo.tDet > 700 || tk.lost) return;
+  follow.busy = true; const me = tgt, h = me.hero, T0 = {...tk}, hw = lens.hw;
+  try { const c = grabFrame(640), snap = tk.T, im = await createImageBitmap(c), d = await ask({t: 'detect', im, conf: .2}, [im]); if (tgt === me && lens.hw === hw) { const save = tk.T; tk.T = snap; const [ex, ey] = tk.map((h.x0 + h.x1) / 2 + follow.x, (h.y0 + h.y1) / 2 + follow.y), k = tk.scale; tk.T = save; const w = (h.x1 - h.x0) * k, hh = (h.y1 - h.y0) * k; let b = null, bd = 1; for (const q of d) { if (q.label !== h.label) continue; const qw = q.x1 - q.x0, qx = ((q.x0 + q.x1) / 2 - ex) / Math.max(w, .05), qy = ((q.y0 + q.y1) / 2 - ey) / Math.max(hh, .05), e = Math.hypot(qx, qy) + Math.abs(Math.log(qw / w)) * .6; if (e < bd) { bd = e; b = q; } } if (b) { follow.x = clamp(follow.x + ((b.x0 + b.x1) / 2 - ex) / k * .6, -.4, .4); follow.y = clamp(follow.y + ((b.y0 + b.y1) / 2 - ey) / k * .6, -.4, .4); } } } catch (e) {} follow.busy = false; follow.t = performance.now();
+}
+
+// ---------- level
+let roll = null, rollS = 0;
+function onMotion(e) { const a = e.accelerationIncludingGravity; if (!a || a.x == null) return; const n = Math.hypot(a.x, a.y, a.z); if (!n || Math.abs(a.z) / n > .82) { roll = null; return; } const ios = /iP(hone|ad|od)/.test(navigator.userAgent), s = ios ? 1 : -1; roll = Math.atan2(s * a.x, -s * a.y) * 180 / Math.PI; if (Math.abs(roll) > 60) { roll = null; return; } rollS += (roll - rollS) * .22; }
+
+// ---------- drawing the viewfinder
+const shot = {pose: null, px: .5, py: .56, ps: .8}; let shooting = false, last = 0, fps = 0, tms = 0;
+function chip(x, y, t, col = 'rgba(13,13,14,.82)', ink = INK) { g.font = '500 13px -apple-system,"SF Pro Text",system-ui,sans-serif'; const w = g.measureText(t).width + 16; x = clamp(x - w / 2, 8, VW - w - 8); y = clamp(y, 8, VH - 34); g.fillStyle = col; g.beginPath(); g.roundRect ? g.roundRect(x, y, w, 25, 6) : g.rect(x, y, w, 25); g.fill(); g.fillStyle = ink; g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillText(t, x + 8, y + 13); }
+function brackets(x, y, w, h, col, lw, k = .22) { const L = Math.max(9, Math.min(w, h) * k), p = () => { g.beginPath(); for (const [a, b, c, d] of [[x, y, 1, 1], [x + w, y, -1, 1], [x + w, y + h, -1, -1], [x, y + h, 1, -1]]) { g.moveTo(a + c * L, b); g.lineTo(a, b); g.lineTo(a, b + d * L); } g.stroke(); }; g.lineCap = 'square'; g.lineJoin = 'miter'; g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = lw + 2; p(); g.strokeStyle = col; g.lineWidth = lw; p(); }
+function loop(now) {
+  requestAnimationFrame(loop); if (!running || !$('#edit').hidden || !$('#lib').hidden) return; const R = raw(); if (!R || vid.readyState < 2) return; fps = fps * .92 + 80 / Math.max(1, now - last); last = now;
+  if (zAnim) { const t = clamp((now - zAnim.t0) / zAnim.ms, 0, 1); zoom = Math.exp(Math.log(zAnim.a) + (Math.log(zAnim.b) - Math.log(zAnim.a)) * ease(t)); if (t >= 1) { zoom = zAnim.b; zAnim = null; } drawDial(); }
+  if (hwT && now > hwT && lens.can && mode !== 'scan' && mode !== 'guide') { hwT = 0; setHw(zoom); } else if (hwT && now > hwT && mode === 'guide') { hwT = 0; if (lens.hw > lens.min * 1.01) setHw(lens.min); }
+  if (tk.on) { const t0 = performance.now(), P = tk.grab(vid, R.x, R.y, R.w, R.h), r = tk.step(P, hwJump ? hwJump.k : 0); if (hwJump && r && (r.jumped || now > hwJump.t)) { if (!r.jumped) tk.rebase(P, {a: hwJump.k, b: 0, x: 0, y: 0}); lens.hw = hwJump.to; hwJump = null; } tms = tms * .9 + (performance.now() - t0) * .1; }
+  const d = dig(), w = R.w / d, h = R.h / d; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.save(); if (mir()) { g.translate(VW, 0); g.scale(-1, 1); } if (ev && !evHw) g.filter = `brightness(${Math.pow(2, ev * .6)})`; g.drawImage(vid, R.x + (R.w - w) / 2, R.y + (R.h - h) / 2, w, h, 0, 0, VW, VH); g.restore();
+  guide(now); followSubject(now); overlay(now);
+  if (DEBUG) { const D = $('#dbg'); D.hidden = false; D.textContent = `${winfo.ep || 'loading'} det ${Math.round(winfo.tDet || 0)}ms\nfps ${fps.toFixed(0)} track ${tms.toFixed(1)}ms q ${tk.on ? tk.q.toFixed(2) : '-'}\n${mode} z ${zoom.toFixed(2)} lens ${lens.hw.toFixed(2)} [${lens.min}-${lens.max}] ${vid.videoWidth}x${vid.videoHeight}\n${track ? track.label : ''}\nroll ${roll == null ? '-' : rollS.toFixed(1)}`; }
+}
+function overlay(now) {
+  const X = x => (mir() ? 1 - x : x) * VW, Y = y => y * VH, guiding = mode === 'guide' || mode === 'ready' || mode === 'zoom', whyNow = whyOn && plan && mode === 'ready';
+  if (mode === 'scan' || whyNow) { g.fillStyle = 'rgba(10,10,11,.38)'; g.fillRect(0, 0, VW, VH); }
+  if (set.grid || whyNow) { g.strokeStyle = whyNow ? 'rgba(243,240,234,.85)' : 'rgba(243,240,234,.2)'; g.lineWidth = 1; g.beginPath(); for (const f of [1 / 3, 2 / 3]) { g.moveTo(VW * f, 0); g.lineTo(VW * f, VH); g.moveTo(0, VH * f); g.lineTo(VW, VH * f); } g.stroke(); }
+  if (shot.pose) Poses.draw(g, shot.pose, shot.px * VW, shot.py * VH, shot.ps * VH, dpr, 2.2, INK);
+  if (set.level && roll != null && !whyNow) { const ok = Math.abs(rollS) < 1, L = 30, a = -rollS * Math.PI / 180; for (const s of [-1, 1]) { const ex = VW / 2 + s * (VW / 2 - 14); g.lineWidth = 2; g.strokeStyle = 'rgba(243,240,234,.35)'; g.beginPath(); g.moveTo(ex, VH / 2); g.lineTo(ex - s * 9, VH / 2); g.stroke(); const dy = s * Math.tan(a) * (VW / 2 - 24); g.strokeStyle = ok ? RED : INK; g.beginPath(); g.moveTo(ex - s * 12, VH / 2 + clamp(dy, -VH / 2, VH / 2)); g.lineTo(ex - s * (12 + L), VH / 2 + clamp(dy, -VH / 2, VH / 2)); g.stroke(); } }
+  if (mode === 'scan') {
+    const t = (now - scanT0) / 1000; g.fillStyle = INK; const nx = 7, ny = Math.round(nx * VH / VW); if (!seen.length) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const q = .5 + .5 * Math.sin(t * 5 - (i + j) * .55); g.globalAlpha = .12 + .55 * q * q; g.beginPath(); g.arc((i + .5) / nx * VW, (j + .5) / ny * VH, 1.7, 0, 7); g.fill(); } g.globalAlpha = 1;
+    seen.forEach(s => { const [x, y] = onView((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2), px = X(x), py = Y(y); g.fillStyle = INK; g.beginPath(); g.arc(px, py, 4, 0, 7); g.fill(); chip(px, py + 10, s.label); });
+  }
+  if (mode === 'draw' && drag) { const s = drag.s, x = drag.x - (drag.fx ? s * VW : 0), y = drag.y - (drag.fy ? s * VH : 0); brackets(x, y, s * VW, s * VH, INK, 3); g.fillStyle = INK; g.beginPath(); g.arc(drag.fx ? x : x + s * VW, drag.fy ? y : y + s * VH, 8, 0, 7); g.fill(); }
+  if (!guiding || !tgt) return; if (tk.lost > 12) return;
+  const p = where(), px = X(p.x), py = Y(p.y), W2 = p.s * VW, H2 = p.s * VH, age = clamp((now - tgt.born) / 280, 0, 1), cx = VW / 2, cy = VH / 2;
+  if (mode === 'guide' && now - tgt.born < 1700) { g.globalAlpha = clamp((1700 - (now - tgt.born)) / 350, 0, 1); for (const o of ruled) { const [x, y] = onView((o.x0 + o.x1) / 2, (o.y0 + o.y1) / 2), qx = X(x), qy = Y(y); if (qx < 0 || qx > VW || qy < 0 || qy > VH) continue; g.strokeStyle = INK; g.lineWidth = 2; g.lineCap = 'round'; g.beginPath(); g.moveTo(qx - 7, qy - 7); g.lineTo(qx + 7, qy + 7); g.moveTo(qx + 7, qy - 7); g.lineTo(qx - 7, qy + 7); g.stroke(); chip(qx, qy + 13, 'skip: ' + (o.why || o.label)); } g.globalAlpha = 1; }
+  if (mode !== 'ready') { const gr = 1 + (1 - ease(age)) * .25; brackets(px - W2 * gr / 2, py - H2 * gr / 2, W2 * gr, H2 * gr, RED, 3.5); const L = Math.hypot(px - cx, py - cy); if (mode === 'guide' && L > 26) { const ux = (px - cx) / L, uy = (py - cy) / L; g.strokeStyle = INK; g.lineWidth = 2; g.lineCap = 'round'; g.beginPath(); g.moveTo(cx + ux * 12, cy + uy * 12); g.lineTo(px - ux * 9, py - uy * 9); g.stroke(); const q = (now % 1100) / 1100; g.fillStyle = INK; g.beginPath(); g.arc(cx + (px - cx) * q, cy + (py - cy) * q, 3.5, 0, 7); g.fill(); } }
+  else if (!whyNow) brackets(14, 14, VW - 28, VH - 28, RED, 4, .09);
+  if (!whyNow) { g.strokeStyle = mode === 'guide' ? INK : RED; g.lineWidth = 2.5; g.beginPath(); g.arc(cx, cy, 8, 0, 7); g.stroke(); if (mode === 'ready' || mode === 'guide') { g.fillStyle = RED; g.beginPath(); g.arc(px, py, 4, 0, 7); g.fill(); } }
+  if (tgt.label && plan) { if (mode === 'guide') chip(px, py + H2 / 2 + 9, tgt.label, RED, '#1b0500'); else if (mode === 'ready' && !whyNow) chip(cx, 26, tgt.label, RED, '#1b0500'); }
+  if (whyNow) for (const y of plan.shots[pick].why) { const w = y.k === 'horizon'; const v = where(), at = (a, b) => [X(v.x + (a - .5) * v.s), Y(v.y + (b - .5) * v.s)]; if (w) { const yy = at(.5, y.y)[1]; g.strokeStyle = RED; g.lineWidth = 2; g.beginPath(); g.moveTo(0, yy); g.lineTo(VW, yy); g.stroke(); chip(64, yy - 32, y.text); } else { const [a, b] = at(y.x, y.y); g.strokeStyle = RED; g.lineWidth = 2.5; g.beginPath(); g.arc(a, b, y.k === 'sun' ? 22 : 30, 0, 7); g.stroke(); chip(a, b + (y.k === 'sun' ? -54 : 38), y.text); } }
+}
+
+// ---------- draw your own frame, drag the pose, pinch to zoom
+const pts = new Map(); let pinch = null;
+view.addEventListener('pointerdown', e => {
+  if (!running) return; view.setPointerCapture(e.pointerId); const b = view.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; pts.set(e.pointerId, [x, y]);
+  if (pts.size === 2) { drag = null; if (mode === 'draw') stop(); const [p, q] = [...pts.values()]; pinch = {d: Math.hypot(p[0] - q[0], p[1] - q[1]), z: zoom, s: shot.ps}; return; }
+  if (shot.pose && Math.abs(x / VW - shot.px) < .22 && Math.abs(y / VH - shot.py) < shot.ps / 2) { drag = {pose: 1, x, y, px: shot.px, py: shot.py}; return; }
+  drag = {x, y, s: 0, moved: false};
+});
+view.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return; const b = view.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; pts.set(e.pointerId, [x, y]);
+  if (pinch && pts.size === 2) { const [p, q] = [...pts.values()], k = Math.hypot(p[0] - q[0], p[1] - q[1]) / pinch.d; if (shot.pose) shot.ps = clamp(pinch.s * k, .3, 1.3); else { if (mode !== 'idle') stop(); zoomTo(pinch.z * k); } return; }
+  if (!drag) return; if (drag.pose) { shot.px = clamp(drag.px + (x - drag.x) / VW, .1, .9); shot.py = clamp(drag.py + (y - drag.y) / VH, .2, .9); return; }
+  const dx = x - drag.x, dy = y - drag.y; if (!drag.moved && Math.hypot(dx, dy) < 12) return; if (!drag.moved) { if (zoom / lens.hw > 1.02 && mode !== 'idle') stop(); scanNo++; plan = null; tgt = null; ruled = []; drag.moved = true; mode = 'draw'; words(); const R = raw(); tk.start(tk.grab(vid, R.x, R.y, R.w, R.h)); drag.z0 = dig(); }
+  drag.fx = dx < 0; drag.fy = dy < 0; let s = Math.max(Math.abs(dx) / VW, Math.abs(dy) / VH); s = Math.min(s, drag.fx ? drag.x / VW : 1 - drag.x / VW, drag.fy ? drag.y / VH : 1 - drag.y / VH); drag.s = Math.max(.12, s);
+});
+function up(e) {
+  pts.delete(e.pointerId); if (pts.size < 2) pinch = null; if (!drag || pts.size) return; const d = drag; drag = null; if (d.pose || !d.moved) return; if (d.s < .125) { stop(); return; }
+  let cx = (d.x + (d.fx ? -1 : 1) * d.s * VW / 2) / VW, cy = (d.y + (d.fy ? -1 : 1) * d.s * VH / 2) / VH; if (mir()) cx = 1 - cx; const z = dig(), inv = (u, v) => { const T = tk.T, k = T.a * T.a + T.b * T.b, X = (u - .5) * tk.w - T.x, Y = (v - .5) * tk.h - T.y; return [(T.a * X + T.b * Y) / k / tk.w + .5, (-T.b * X + T.a * Y) / k / tk.h + .5]; }, c = inv((cx - .5) / z + .5, (cy - .5) / z + .5), s = d.s / z / tk.scale; aim([c[0] - s / 2, c[1] - s / 2, c[0] + s / 2, c[1] + s / 2], 'your frame', 'Bring the ring to the dot.', null);
+}
+view.addEventListener('pointerup', up); view.addEventListener('pointercancel', e => { pts.delete(e.pointerId); drag = null; pinch = null; if (mode === 'draw') stop(); });
+
+// ---------- zoom dial
+const dial = $('#dial'), dc = dial.querySelector('canvas');
+function drawDial() {
+  const w = dial.clientWidth, h = dial.clientHeight, D = Math.min(devicePixelRatio || 1, 3); if (!w) return; if (dc.width !== Math.round(w * D)) { dc.width = w * D; dc.height = h * D; } const c = dc.getContext('2d'); c.setTransform(D, 0, 0, D, 0, 0); c.clearRect(0, 0, w, h); const u = 74, at = z => w / 2 + Math.log2(z / zoom) * u; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+  for (let e = -12; e <= 40; e++) { const z = Math.pow(2, e / 8); if (z < lens.min * .99 || z > zMax() * 1.01) continue; const x = at(z), big = e % 8 === 0; if (x < -20 || x > w + 20) continue; const f = 1 - Math.min(1, Math.abs(x - w / 2) / (w / 2)) * .85; c.strokeStyle = `rgba(243,240,234,${(big ? .8 : .32) * f})`; c.lineWidth = big ? 1.6 : 1; c.beginPath(); c.moveTo(x, h - (big ? 12 : 7)); c.lineTo(x, h); c.stroke(); if (big && Math.abs(x - w / 2) > 32) { c.fillStyle = `rgba(150,146,138,${f + .1})`; c.font = '500 13px -apple-system,system-ui,sans-serif'; c.fillText(z < 1 ? String(z).slice(1) : z, x, 18); } }
+  c.fillStyle = RED; c.fillRect(w / 2 - 1.25, h - 16, 2.5, 16); c.fillStyle = INK; c.font = '600 15px -apple-system,system-ui,sans-serif'; const z = Math.round(zoom * 10) / 10; c.fillText((z < 1 ? String(z).slice(1) : z) + '×', w / 2, 18); dial.setAttribute('aria-valuenow', z); dial.setAttribute('aria-valuetext', z + ' times');
+}
+let dd = null; dial.addEventListener('pointerdown', e => { dial.setPointerCapture(e.pointerId); dd = {x: e.clientX, z: zoom, m: false}; }); dial.addEventListener('pointermove', e => { if (!dd) return; const dx = e.clientX - dd.x; if (Math.abs(dx) > 4) { if (!dd.m && mode !== 'idle') stop(); dd.m = true; } if (dd.m) zoomTo(dd.z * Math.pow(2, -dx / 74)); });
+dial.addEventListener('pointerup', e => { if (!dd) return; const m = dd.m; dd = null; if (m) return; const r = dial.getBoundingClientRect(), z = zoom * Math.pow(2, (e.clientX - r.left - r.width / 2) / 74), stops = [.5, 1, 2, 4, 8].filter(s => s >= lens.min * .99 && s <= zMax()); if (!stops.length) return; if (mode !== 'idle') stop(); zoomTo(stops.reduce((a, b) => Math.abs(Math.log(b / z)) < Math.abs(Math.log(a / z)) ? b : a), 260); });
+dial.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowUp') zoomTo(zoom * 1.1); if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') zoomTo(zoom / 1.1); });
+
+// ---------- taking the picture
+async function shoot() {
+  if (shooting || !raw()) return; shooting = true; const sb = $('#shutter');
+  if (set.timer) { const c = $('#count'); c.hidden = false; for (let i = set.timer; i > 0; i--) { c.textContent = i; await sleep(1000); } c.hidden = true; }
+  sb.classList.add('busy'); const fl = $('#flash'); fl.style.transition = 'none'; fl.style.opacity = .85; requestAnimationFrame(() => { fl.style.transition = 'opacity .22s'; fl.style.opacity = 0; }); buzz(18);
+  try {
+    const R = raw(), d = dig(), snapR = roll != null && set.straight && Math.abs(rollS) < 9 ? rollS : 0, meta = {t: Date.now(), zoom: Math.round(zoom * 10) / 10, label: tgt && plan ? tgt.label : ''};
+    let src = vid, w = R.w / d, h = R.h / d, x = R.x + (R.w - w) / 2, y = R.y + (R.h - h) / 2; const full = FX.canvas(vid.videoWidth, vid.videoHeight); full.getContext('2d').drawImage(vid, 0, 0); src = full; // safe copy of this exact moment
+    if (set.hires && window.ImageCapture && track && track.readyState === 'live') try { // full-sensor still, when the browser can take one and it matches what was framed
+      const b = await Promise.race([new ImageCapture(track).takePhoto(), sleep(1800).then(() => { throw 0; })]), p = await createImageBitmap(b, {imageOrientation: 'from-image'}); if (Math.abs(p.width / p.height / (full.width / full.height) - 1) < .02 && p.width > full.width * 1.1 && alike(p, full)) { const k = p.width / full.width; src = p; x *= k; y *= k; w *= k; h *= k; }
+    } catch (e) {}
+    const out = FX.canvas(w, h), o = out.getContext('2d'); if (mir()) { o.translate(out.width, 0); o.scale(-1, 1); } o.drawImage(src, x, y, w, h, 0, 0, out.width, out.height); let final = out; const up = Math.min(2, 1440 / out.width); if (up > 1.15) { final = FX.canvas(out.width * up, out.height * up); const f = final.getContext('2d'); f.imageSmoothingQuality = 'high'; f.drawImage(out, 0, 0, final.width, final.height); }
+    const gold = plan && plan.golden > .05, ed = {look: gold ? 'Ember' : 'Clean', amt: 1, adj: ev && !evHw ? {exp: ev * .375} : {}, rot: Math.abs(snapR) > .6 ? snapR : 0, crop: null, frame: 'None', stamp: false}; const rec = await save(final, ed, meta); if (set.edit) openEdit(rec, final); else toast('Saved'); if (mode === 'ready') { stop(); zoomTo(lens.min); }
+  } catch (e) { console.warn(e); toast('That shot didn’t save. Try again.'); } sb.classList.remove('busy'); shooting = false;
+}
+function alike(a, b) { const f = s => { const c = FX.canvas(24, 24), x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(s, 0, 0, 24, 24); const p = x.getImageData(0, 0, 24, 24).data; return Array.from({length: 576}, (_, i) => p[i * 4 + 1]); }, p = f(a), q = f(b), m = v => v.reduce((s, x) => s + x, 0) / 576, mp = m(p), mq = m(q); let n = 0, u = 0, v = 0; for (let i = 0; i < 576; i++) { n += (p[i] - mp) * (q[i] - mq); u += (p[i] - mp) ** 2; v += (q[i] - mq) ** 2; } return n / Math.sqrt(u * v + 1) > .85; }
+
+// ---------- library
+let db = null; const open = () => new Promise((a, b) => { if (db) return a(db); const r = indexedDB.open('thirds', 1); r.onupgradeneeded = () => r.result.createObjectStore('shots', {keyPath: 'id'}); r.onsuccess = () => a(db = r.result); r.onerror = () => b(r.error); });
+const tx = async (m, f) => { const d = await open(); return new Promise((a, b) => { const t = d.transaction('shots', m), r = f(t.objectStore('shots')); t.oncomplete = () => a(r && r.result); t.onerror = () => b(t.error); }); };
+const jpeg = (c, q = .94) => new Promise((a, b) => c.toBlob(x => x ? a(x) : b(new Error('encode')), 'image/jpeg', q));
+function render(src, ed, meta, max) { const c = FX.geom(src, ed, max); return FX.dress(FX.shade(FX.base(c), FX.params(ed)), ed, meta); }
+const thumbOf = (s, ed, m) => { const c = render(s, ed, m, 320), k = FX.canvas(240, 320), x = k.getContext('2d'), r = Math.max(240 / c.width, 320 / c.height); x.drawImage(c, (240 - c.width * r) / 2, (320 - c.height * r) / 2, c.width * r, c.height * r); return k.toDataURL('image/jpeg', .8); };
+async function save(c, ed, meta) { const rec = {id: meta.t, buf: await (await jpeg(c)).arrayBuffer(), ed, meta, th: thumbOf(c, ed, meta)}; lastThumb(rec.th); try { await tx('readwrite', s => s.put(rec)); } catch (e) { toast('Phone storage is full. Save this one to Photos.', 3500); } return rec; }
+function lastThumb(t) { const b = $('#thumb'); b.style.backgroundImage = t ? `url(${t})` : ''; b.firstElementChild.style.display = t ? 'none' : ''; }
+async function openLib() { const G = $('#grid'); G.textContent = ''; $('#lib').hidden = false; let a = []; try { a = await tx('readonly', s => s.getAll()); } catch (e) {} a.sort((x, y) => y.id - x.id); if (!a.length) { G.append(Object.assign(el('div', '', 'Photos you take show up here. You can also import one and let Thirds find the crop.'), {id: 'none'})); return; } for (const r of a) { const b = el('button'); b.style.backgroundImage = `url(${r.th})`; b.setAttribute('aria-label', 'Photo from ' + new Date(r.id).toLocaleString()); b.onclick = async () => openEdit(r, await toCanvas(new Blob([r.buf], {type: 'image/jpeg'}))); G.append(b); } }
+async function toCanvas(blob) { const im = await createImageBitmap(blob, {imageOrientation: 'from-image'}).catch(() => createImageBitmap(blob)), k = Math.min(1, 4096 / Math.max(im.width, im.height)), c = FX.canvas(im.width * k, im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c; }
+
+// ---------- editor
+let cur = null, tab = 'look', knob = {light: 'exp', film: 'grain'};
+const LIGHT = [['exp', 'Exposure'], ['con', 'Contrast'], ['hi', 'Highlights'], ['sh', 'Shadows'], ['wh', 'Whites'], ['bl', 'Blacks'], ['temp', 'Warmth'], ['tint', 'Tint'], ['sat', 'Color'], ['vib', 'Vibrance'], ['fade', 'Fade'], ['rot', 'Straighten']], FILM = [['grain', 'Grain'], ['glow', 'Glow'], ['hal', 'Halation'], ['leak', 'Light leak'], ['vig', 'Vignette'], ['dust', 'Dust']];
+function openEdit(rec, src) { cur = {rec, src, ed: JSON.parse(JSON.stringify(rec.ed)), hist: [], fut: [], found: null}; cur.small = src.width > 1500 ? (() => { const k = 1300 / Math.max(src.width, src.height), c = FX.canvas(src.width * k, src.height * k), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height); return c; })() : src; tab = 'look'; $('#edit').hidden = false; geo(); paint(); tray(); hist(); }
+function geo() { cur.b = FX.base(FX.geom(cur.small, cur.ed, 1200)); }
+let pq = 0; function paint(orig) { cancelAnimationFrame(pq); pq = requestAnimationFrame(() => { if (!cur) return; const c = orig ? cur.b.src : FX.dress(FX.shade(cur.b, FX.params(cur.ed)), cur.ed, cur.rec.meta), o = $('#pc'), box = $('#pw').getBoundingClientRect(), k = Math.min((box.width - 32) / c.width, (box.height - 8) / c.height); o.width = c.width; o.height = c.height; o.style.width = c.width * k + 'px'; o.style.height = c.height * k + 'px'; o.getContext('2d').drawImage(c, 0, 0); }); }
+function mark() { cur.hist.push(JSON.stringify(cur.ed)); if (cur.hist.length > 60) cur.hist.shift(); cur.fut = []; hist(); }
+function hist() { $('#eUndo').disabled = !cur.hist.length; $('#eRedo').disabled = !cur.fut.length; }
+function jump(a, b) { if (!a.length) return; b.push(JSON.stringify(cur.ed)); cur.ed = JSON.parse(a.pop()); geo(); paint(); tray(); hist(); }
+const edit = (f, g2) => { mark(); f(cur.ed); if (g2) geo(); paint(); tray(); };
+function slider(name, min, max, val, fmt, on) { const d = el('div', 'slide'), l = el('label', '', name), o = el('output', '', fmt(val)), i = el('input'); Object.assign(i, {type: 'range', min, max, step: (max - min) / 200, value: val}); i.setAttribute('aria-label', name); l.append(o); let armed = true; i.addEventListener('pointerdown', () => { armed = true; }); i.oninput = () => { if (armed) { mark(); armed = false; } let v = +i.value; if (Math.abs(v) < (max - min) * .012) v = 0; o.textContent = fmt(v); on(v); }; i.onchange = () => { armed = true; }; d.append(l, i); return d; }
+function tray() {
+  const T = $('#tray'), keep = T.querySelector('.strip,.names'), same = T.dataset.t === tab, sl = keep && same ? keep.scrollLeft : 0; T.textContent = ''; T.dataset.t = tab; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab)); const ed = cur.ed, pc = v => Math.round(v * 100);
+  if (tab === 'look') { const s = el('div', 'strip'), tb = FX.base(FX.geom(cur.small, ed, 172)); for (const [n] of FX.LOOKS) { const b = el('button', 'look' + (ed.look === n ? ' on' : '')), c = el('canvas'); const o = FX.shade(tb, FX.params({look: n})); c.width = 136; c.height = 172; const k = Math.max(136 / o.width, 172 / o.height); c.getContext('2d').drawImage(o, (136 - o.width * k) / 2, (172 - o.height * k) / 2, o.width * k, o.height * k); b.append(c, n); b.onclick = () => { if (ed.look !== n) edit(e => { e.look = n; }); }; s.append(b); } T.append(s); s.scrollLeft = same ? sl : Math.max(0, FX.LOOKS.findIndex(l => l[0] === ed.look) * 78 - 120); }
+  else if (tab === 'light' || tab === 'film') { const L = tab === 'light' ? LIGHT : FILM, n = el('div', 'names'), k = knob[tab], v = q => q === 'rot' ? ed.rot : (ed.adj[q] || 0); for (const [q, name] of L) { const b = el('button', (q === k ? 'on' : '') + (v(q) ? ' set' : ''), name); b.onclick = () => { knob[tab] = q; tray(); }; n.append(b); } T.append(n); n.scrollLeft = sl; const name = L.find(q => q[0] === k)[1]; T.append(k === 'rot' ? slider(name, -12, 12, ed.rot || 0, x => x.toFixed(1) + '°', x => { cur.ed.rot = x; geo(); paint(); }) : slider(name, tab === 'film' ? 0 : -1, 1, v(k), pc, x => { cur.ed.adj[k] = x; paint(); })); }
+  else if (tab === 'crop') { const s = el('div', 'strip'), A = cur.src.width / cur.src.height, add = (n, c, on) => { const b = el('button', 'pick' + (on ? ' on' : ''), n); b.onclick = c; s.append(b); return b; }; const full = !ed.crop; add('Whole photo', () => edit(e => { e.crop = null; e.cr = null; }, 1), full); const f = add('Find the shot', async () => { if (!ready) return toast2('Shot finder is still loading'); f.textContent = 'Looking'; f.disabled = true; try { if (!cur.found) { const im = await createImageBitmap(cur.small); const me = cur, r = await ask({t: 'scan', im, opt: {minS: .3}}, [im]); if (cur !== me) return; me.found = r.shots; me.fi = -1; } if (!cur.found.length) return toast2('Nothing stands out in this one'); cur.fi = (cur.fi + 1) % cur.found.length; const q = cur.found[cur.fi]; edit(e => { e.crop = q.r; e.cr = 'found'; }, 1); toast2(cap(q.label) + '. ' + (q.why[0] ? cap(q.why[0].text) + '.' : '')); } finally { if (cur) tray(); } }, ed.cr === 'found'); if (cur.found && cur.found.length > 1 && ed.cr === 'found') f.textContent = 'Try another'; for (const [n, r] of Object.entries(RATIOS)) add(n, () => edit(e => { const w = r < A ? r / A : 1, h = r < A ? 1 : A / r; e.crop = [(1 - w) / 2, (1 - h) / 2, (1 + w) / 2, (1 + h) / 2]; e.cr = n; }, 1), ed.cr === n); T.append(s); s.scrollLeft = sl; }
+  else { const s = el('div', 'strip'); for (const n of FX.FRAMES) { const b = el('button', 'pick' + (ed.frame === n ? ' on' : ''), n); b.onclick = () => edit(e => { e.frame = n; }); s.append(b); } const b = el('button', 'pick' + (ed.stamp ? ' on' : ''), 'Date stamp'); b.setAttribute('aria-pressed', !!ed.stamp); b.onclick = () => edit(e => { e.stamp = !e.stamp; }); s.append(b); T.append(s); s.scrollLeft = sl; }
+}
+function toast2(t) { const e = $('#toast'); $('#pw').append(e); toast(t, 2400); setTimeout(() => $('#stage').append(e), 2700); }
+async function keep() { const r = cur.rec; if (JSON.stringify(r.ed) !== JSON.stringify(cur.ed)) { r.ed = cur.ed; r.th = thumbOf(cur.small, r.ed, r.meta); lastThumb(r.th); try { await tx('readwrite', s => s.put(r)); } catch (e) {} } }
+async function closeEdit() { await keep(); cur = null; $('#edit').hidden = true; if (!$('#lib').hidden) openLib(); }
+async function exportShot() { const b = $('#save'); b.disabled = true; b.textContent = 'Preparing'; try { init: { const max = Math.min(4096, 4096), c = render(cur.src, cur.ed, cur.rec.meta, max), f = new File([await jpeg(c, .95)], `thirds-${cur.rec.id}.jpg`, {type: 'image/jpeg'}); if (navigator.canShare && navigator.canShare({files: [f]})) { try { await navigator.share({files: [f]}); toast2('Done'); } catch (e) { if (e.name === 'NotAllowedError') toast2('Tap Save to Photos once more'); } } else { const a = el('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast2('Downloaded'); } } keep(); } catch (e) { console.warn(e); toast2('Couldn’t export that. Try again.'); } b.disabled = false; b.textContent = 'Save to Photos'; }
+$('#tabs').onclick = e => { const t = e.target.dataset.t; if (t) { tab = t; tray(); } }; $('#eUndo').onclick = () => jump(cur.hist, cur.fut); $('#eRedo').onclick = () => jump(cur.fut, cur.hist); $('#eBack').onclick = $('#done').onclick = closeEdit; $('#save').onclick = exportShot;
+let delArm = 0; $('#eDel').onclick = async () => { if (Date.now() - delArm > 2600) { delArm = Date.now(); return toast2('Tap again to delete this photo'); } delArm = 0; const id = cur.rec.id; await tx('readwrite', s => s.delete(id)); cur = null; $('#edit').hidden = true; const a = await tx('readonly', s => s.getAll()); lastThumb(a.length ? a.sort((x, y) => y.id - x.id)[0].th : ''); if (!$('#lib').hidden) openLib(); else toast('Deleted'); };
+const pcv = $('#pc'); pcv.addEventListener('pointerdown', () => paint(true)); for (const v of ['pointerup', 'pointercancel', 'pointerleave']) pcv.addEventListener(v, () => paint());
+
+// ---------- tools and sheets
+const IC = {timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.500"/><path d="M12 13V9M9.500 3h5"/></svg>', light: '<svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6h-4zM10 10v9h4v-9"/></svg>', ar: r => { const h = 17, w = Math.min(17, h * r); return `<svg viewBox="0 0 24 24"><rect x="${12 - w / 2}" y="${12 - (w === 17 ? 17 / r : h) / 2}" width="${w}" height="${w === 17 ? 17 / r : h}" rx="1.500"/></svg>`; }};
+function tools() { $('#tAr').innerHTML = IC.ar(RATIOS[set.ar]) + set.ar; $('#tAr').setAttribute('aria-label', 'Shape ' + set.ar); $('#tTm').innerHTML = IC.timer + (set.timer ? set.timer + 's' : 'Off'); $('#tTm').classList.toggle('on', !!set.timer); $('#tTm').setAttribute('aria-label', 'Timer'); $('#tFl').hidden = !caps.torch; $('#tFl').innerHTML = IC.light + (torch ? 'On' : 'Off'); $('#tFl').classList.toggle('on', torch); $('#tFl').setAttribute('aria-label', 'Light'); $('#tPo').classList.toggle('on', !!shot.pose); }
+$('#tAr').onclick = () => { const k = Object.keys(RATIOS); set.ar = k[(k.indexOf(set.ar) + 1) % k.length]; store.set('ar', set.ar); stop(); tools(); layout(); };
+$('#tTm').onclick = () => { set.timer = {0: 3, 3: 10, 10: 0}[set.timer]; tools(); };
+$('#tFl').onclick = async () => { try { await track.applyConstraints({advanced: [{torch: !torch}]}); torch = !torch; } catch (e) { toast('The light isn’t available here'); } tools(); };
+$('#tFp').onclick = async () => { facing = facing === 'user' ? 'environment' : 'user'; stop(); try { await openCam(); layout(); } catch (e) { toast('Couldn’t switch cameras'); } };
+const sheet = id => { $('#shade').classList.toggle('on', !!id); document.querySelectorAll('.sheet').forEach(s => s.classList.toggle('on', s.id === id)); }; $('#shade').onclick = () => sheet(); $('#tMo').onclick = () => sheet('sMore');
+$('#tPo').onclick = () => { if (!$('#poses').childElementCount) for (const n of ['No pose', ...Poses.names]) { const b = el('button'), c = el('canvas'); c.width = 168; c.height = 208; if (n !== 'No pose') Poses.draw(c.getContext('2d'), n, 84, 104, 180, 1, 2.6, INK); b.append(c, n); b.onclick = () => { shot.pose = n === 'No pose' ? null : n; Object.assign(shot, {px: .5, py: .56, ps: .8}); mark2(); sheet(); tools(); }; b.dataset.n = n; $('#poses').append(b); } mark2(); sheet('sPose'); };
+const mark2 = () => document.querySelectorAll('#poses button').forEach(b => b.classList.toggle('on', b.dataset.n === (shot.pose || 'No pose')));
+for (const [k, n, d] of [['auto', 'Shoot for me', 'Takes the photo by itself once you’re lined up and steady'], ['edit', 'Open the editor after each shot', ''], ['straight', 'Straighten photos', 'Levels small tilts when you shoot'], ['level', 'Level marks', ''], ['grid', 'Thirds grid', ''], ['hires', 'Full-size stills', 'Uses the whole sensor on browsers that allow it']]) { const b = el('button', 'opt'); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', set[k]); const t = el('span', '', n); if (d) t.append(el('small', '', d)); b.append(t, el('span', 'sw')); b.onclick = () => { set[k] = !set[k]; store.set(k, set[k]); b.setAttribute('aria-checked', set[k]); }; $('#opts').append(b); }
+let ev = 0, evHw = false; $('#ev').oninput = e => { ev = Math.abs(+e.target.value) < .08 ? 0 : +e.target.value; $('#evO').textContent = (ev > 0 ? '+' : '') + ev.toFixed(1); const c = caps.exposureCompensation; if (c && c.max > c.min) { evHw = true; track.applyConstraints({advanced: [{exposureCompensation: clamp(ev, c.min, c.max)}]}).catch(() => { evHw = false; }); } };
+$('#aikey').value = set.key; $('#aikey').onchange = e => { set.key = e.target.value.trim(); store.set('key', set.key); aiModel = null; toast(set.key ? 'AI scan is on' : 'AI scan is off'); };
+$('#find').onclick = () => mode === 'idle' || mode === 'ready' ? find() : (stop(), zoomTo(lens.min, 200)); $('#next').onclick = () => choose((pick + 1) % plan.shots.length); $('#shutter').onclick = shoot;
+$('#why').onclick = () => { if (mode !== 'ready') { toast('Line up first, then I’ll show you why it works', 2300); return; } whyOn = !whyOn; words(); };
+$('#thumb').onclick = openLib; $('#lBack').onclick = () => { $('#lib').hidden = true; }; $('#lImp').onclick = () => $('#file').click();
+$('#file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const c = await toCanvas(f), rec = await save(c, {look: 'Clean', amt: 1, adj: {}, rot: 0, crop: null, frame: 'None', stamp: false}, {t: Date.now(), zoom: 0, label: ''}); openEdit(rec, c); tab = 'crop'; tray(); } catch (x) { alert('That file couldn’t be opened as a photo.'); } };
+
+$('#go').onclick = async () => {
+  const go = $('#go'), err = $('#err'); err.textContent = ''; if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { err.textContent = 'The camera only opens on a secure link. Use your https GitHub Pages address.'; return; }
+  try { if (window.DeviceMotionEvent && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch (e) {} addEventListener('devicemotion', onMotion); go.disabled = true; go.textContent = 'Opening';
+  try { await openCam(); } catch (e) { go.disabled = false; go.textContent = 'Try again'; err.textContent = e && e.name === 'NotAllowedError' ? 'Camera access is blocked. Allow it for this site in Settings, then try again.' : 'The camera didn’t open. Close other apps using it and try again.'; return; }
+  $('#start').hidden = true; running = true; layout(); words(); requestAnimationFrame(loop); open().then(() => tx('readonly', s => s.getAll())).then(a => { if (a.length) lastThumb(a.sort((x, y) => y.id - x.id)[0].th); }).catch(() => {});
+};
+document.addEventListener('visibilitychange', async () => { if (document.hidden || !running) return; if (!track || track.readyState !== 'live' || track.muted) { try { await openCam(); } catch (e) {} } else vid.play().catch(() => {}); });
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (DEBUG) window.__t = {get s() { return {mode, zoom, tgt: tgt && where(), lost: tk.lost, dirTxt, plan, lens}; }};
+bootWorker(); tools(); words();
+}
