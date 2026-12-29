@@ -330,6 +330,7 @@ async function grade(im) {
   let s = ''; for (const v of m) s += String.fromCharCode(v); return {lean, o, li, st, kind, why, w: GW, h: GH, m: btoa(s), dbg: {Ls, Lb, cover, med, p10, p25, hot, sat, spread, gold: S.golden, pa, ms: performance.now() - t0}};
 }
 
+importScripts('people.js');
 let queue = Promise.resolve();
 onmessage = e => {
   const m = e.data;
@@ -339,6 +340,8 @@ onmessage = e => {
       else if (m.t === 'scan') { const r = await scan(m.im, m.opt || {}); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
       else if (m.t === 'detect') { const r = await detect(m.im, m.conf); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
       else if (m.t === 'grade') { const r = await grade(m.im); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
+      else if (m.t === 'people') postMessage({t: 'res', id: m.id, r: await loadPeople()});
+      else if (m.t === 'coach' || m.t === 'spot' || m.t === 'faces' || m.t === 'bodies') { await loadPeople(); const r = await {coach, spot, faces, bodies}[m.t](m.im); m.im.close && m.im.close(); postMessage({t: 'res', id: m.id, r}); }
       else if (m.t === 'taste') { const S = analyse(m.im), d = await detect(m.im); postMessage({t: 'res', id: m.id, r: await taste(m.im, m.rects, S, d)}); }
     } catch (err) { postMessage({t: m.t === 'load' ? 'fail' : 'res', id: m.id, err: String(err && err.message || err)}); }
   });

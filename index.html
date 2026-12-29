@@ -60,9 +60,7 @@ svg{display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:
 .opt{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:54px;border-top:1px solid var(--line);width:100%;text-align:left}
 .opt small{display:block;color:var(--dim);font-size:13px;line-height:1.35;margin-top:1px}
 .sw{width:46px;height:28px;border-radius:14px;background:#34343a;position:relative;flex:none;transition:.18s}.sw::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:var(--ink);transition:.18s}[aria-checked=true] .sw{background:var(--red)}[aria-checked=true] .sw::after{left:21px}
-#aikey{width:100%;height:46px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 13px;font:inherit;font-size:16px;margin:4px 0 8px;user-select:text;-webkit-user-select:text}
 .note{color:var(--dim);font-size:13px;line-height:1.45}.note a{color:var(--ink)}
-#poses{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}#poses button{background:var(--card);border-radius:12px;padding:8px 4px 10px;font-size:12.5px;color:var(--dim)}#poses button.on{color:var(--bg);background:var(--ink)}#poses canvas{display:block;margin:0 auto 4px;width:84px;height:104px}#poses button.on canvas{filter:invert(1)}
 .full{position:fixed;inset:0;background:var(--bg);z-index:10;display:flex;flex-direction:column;padding:var(--st) 0 calc(var(--sb) + 12px)}
 .bar{height:54px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;flex:none}.bar b{font-weight:600;font-size:16px}
 .ib{width:42px;height:42px;display:grid;place-items:center;border-radius:10px}.ib svg{width:22px;height:22px}.ib:disabled{opacity:.28}
@@ -87,30 +85,39 @@ input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:34px
 #stat{height:20px;margin-top:12px;color:var(--dim);font-size:13px;text-align:center}#err{color:var(--red);font-size:14px;margin-bottom:12px}#err:empty{display:none}
 #dbg{position:absolute;left:8px;top:8px;font:11px/1.4 ui-monospace,monospace;white-space:pre;background:rgba(0,0,0,.6);padding:4px 6px;pointer-events:none}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+#hx{position:fixed;left:-60px;top:0;opacity:0;pointer-events:none}#hxl{position:fixed;left:-60px;top:0;width:1px;height:1px}.tick{position:absolute;inset:0;border-radius:inherit}
+#who{display:none}.dir #dial,.dir #tools,.grp #dial,.grp #tools,#kinds,#gset{display:none}
+.dir #say,.grp #say{grid-template-rows:18px auto auto;min-height:112px;align-content:start;row-gap:3px}.dir #who:not([hidden]){display:block;grid-column:1/-1;font-size:13px;font-weight:600;color:var(--dim)}.dir #who.them{color:var(--red)}
+.dir #h1,.grp #h1{grid-row:2;grid-column:1/-1;font-size:27px;font-weight:650;letter-spacing:-.022em;line-height:1.12;white-space:normal;text-wrap:balance}.dir #h2,.grp #h2{grid-row:3;font-size:15px;white-space:normal}
+.dir #kinds{display:flex;height:44px;gap:4px;margin:0 -8px;overflow-x:auto;scrollbar-width:none}#kinds::-webkit-scrollbar{display:none}#kinds button{flex:1 0 auto;padding:0 8px;height:38px;border-radius:9px;color:var(--dim);font-size:13.5px;font-weight:500;white-space:nowrap}#kinds button.on{background:var(--card);color:var(--ink)}#kinds [data-k=done]{color:var(--ink)}
+.grp #gset{display:flex;align-items:center;gap:12px;height:44px;color:var(--dim);font-size:15px}#gset span{flex:1}#gset button{width:44px;height:40px;border-radius:10px;background:var(--card);font-size:20px;color:var(--ink)}#gset b{min-width:22px;text-align:center;font-weight:600;font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums}
+#big{position:absolute;left:14px;right:14px;top:22px;text-align:center;font-size:44px;font-weight:700;letter-spacing:-.03em;line-height:1.04;text-wrap:balance;pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,.75),0 0 30px rgba(0,0,0,.55)}.grp #count{font-size:220px;font-weight:600}
+#grid button{position:relative}.sel #grid button::after{content:"";position:absolute;right:8px;bottom:8px;width:22px;height:22px;border-radius:50%;border:2px solid var(--ink);background:rgba(13,13,14,.45)}.sel #grid button.on::after{background:var(--red);box-shadow:inset 0 0 0 3px #1b0500}.sel #grid button.on{box-shadow:inset 0 0 0 3px var(--red)}
+#bulk{display:grid;grid-template-columns:auto auto 1fr;gap:8px;padding:12px 16px 0;flex:none}#bulk button{height:52px;border-radius:14px;background:var(--card);font-weight:550;font-size:16px;padding:0 18px;white-space:nowrap}#bulk #bSave{background:var(--ink);color:var(--bg);font-weight:650}#bulk button:disabled{opacity:.45}
 </style>
 </head>
 <body>
 <video id="vid" playsinline muted autoplay></video>
 <div id="cam">
-  <div id="stage"><canvas id="view" aria-label="Viewfinder"></canvas><div id="count" hidden></div><div id="toast" role="status"></div><div id="flash"></div><div id="dbg" hidden></div></div>
+  <div id="stage"><canvas id="view" aria-label="Viewfinder"></canvas><div id="count" hidden></div><div id="big" hidden></div><div id="toast" role="status"></div><div id="flash"></div><div id="dbg" hidden></div></div>
   <div id="panel">
-    <div id="say"><div id="h1" aria-live="polite"></div><button class="tb" id="why" aria-pressed="false" hidden>Why</button><button class="tb" id="next" hidden>Next</button><div id="h2"></div></div>
+    <div id="say"><div id="who" hidden></div><div id="h1" aria-live="polite"></div><button class="tb" id="why" aria-pressed="false" hidden>Why</button><button class="tb" id="next" hidden>Next</button><div id="h2"></div></div>
     <div id="dial" role="slider" aria-label="Zoom" tabindex="0"><canvas></canvas></div>
     <div id="row"><button id="thumb" aria-label="Your photos"><svg width="22" height="22" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 16l5-5 4 4 2-2 5 4"/></svg></button>
       <button id="shutter" aria-label="Take photo"><svg viewBox="0 0 76 76"><circle class="track" cx="38" cy="38" r="36"/><circle class="arc" cx="38" cy="38" r="36"/></svg><i></i></button>
       <button id="find">Find</button></div>
+    <div id="kinds"><button data-k="full">Full body</button><button data-k="half">Half</button><button data-k="close">Close-up</button><button data-k="copy">Copy a photo</button><button data-k="done">Done</button></div>
+    <div id="gset"><span>How many people?</span><button id="gLess" aria-label="One fewer">&minus;</button><b id="gN">2</b><button id="gMore" aria-label="One more">+</button></div>
     <div id="tools">
-      <button id="tAr"></button><button id="tTm"></button><button id="tFl"></button><button id="tPo">Pose</button><button id="tFp">Flip</button><button id="tMo">More</button>
+      <button id="tAr"></button><button id="tTm"></button><button id="tFl"></button><button id="tDi">Direct</button><button id="tFp">Flip</button><button id="tMo">More</button>
     </div>
   </div>
 </div>
 
+<input type="file" id="ref" accept="image/*" hidden><label id="hxl" for="hx" aria-hidden="true"></label><input type="checkbox" switch id="hx" tabindex="-1" aria-hidden="true">
 <div id="shade"></div>
-<div class="sheet" id="sPose" role="dialog" aria-label="Poses"><h2>Pose guide</h2><p class="note" style="margin-bottom:12px">Pick an outline, drag it into place, and have your subject match it.</p><div id="poses"></div></div>
 <div class="sheet" id="sMore" role="dialog" aria-label="More"><h2>More</h2>
-  <div class="slide" style="padding:0 0 6px"><label>Brightness <output id="evO">0</output></label><input type="range" id="ev" min="-2" max="2" step="0.1" value="0" aria-label="Brightness"></div>
   <div id="opts"></div>
-  <div class="opt" style="display:block;padding:12px 0 0"><div>Google Gemini, optional <small>You don’t need this. Find and the automatic edit both run on your phone. With a key, Find also asks Google’s AI for a second opinion, which takes a few seconds. Each time, one small photo goes to Google, and on their free plan they may use it to improve their products.</small></div><input id="aikey" type="password" placeholder="Paste a Gemini API key" autocomplete="off" aria-label="Gemini API key"><p class="note">Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. It’s saved only on this phone.</p></div>
   <p class="note" id="diag" style="margin-top:14px"></p>
 </div>
 
@@ -122,10 +129,10 @@ input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:34px
   <div id="tray"></div>
   <div id="acts"><button id="adj">Adjust</button><button id="save">Save to Photos</button></div>
 </div>
-<div class="full" id="lib" hidden><div class="bar"><button class="ib" id="lBack" aria-label="Back to camera"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b>Your photos</b><button class="tb" id="lImp">Import</button><input type="file" id="file" accept="image/*" hidden></div><div id="grid"></div></div>
+<div class="full" id="lib" hidden><div class="bar"><button class="ib" id="lBack" aria-label="Back to camera"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b>Your photos</b><span style="display:flex;gap:8px"><button class="tb" id="lSel">Select</button><button class="tb" id="lImp">Import</button></span><input type="file" id="file" accept="image/*" hidden></div><div id="grid"></div><div id="bulk" hidden><button id="bAll">All</button><button id="bDel">Delete</button><button id="bSave">Save</button></div></div>
 
 <div id="start"><div id="art"><svg viewBox="0 0 300 380" aria-hidden="true"><rect width="300" height="380" rx="10" fill="#17171a"/><path d="M0 262h300" stroke="#3a3a40" stroke-width="1.500"/><path d="M196 262v-96M196 166c-14-10-28-8-36 2M196 166c14-10 28-8 36 2M196 166c-6-14-18-20-30-18M196 166c6-14 18-20 30-18M66 262v-54M66 208c-9-6-18-5-23 2M66 208c9-6 18-5 23 2" stroke="#55555c" stroke-width="4" fill="none" stroke-linecap="round"/><circle cx="236" cy="236" r="13" fill="#ff5a36"/><g stroke="#f3f0ea" stroke-width="3" fill="none" stroke-linecap="square"><path d="M146 128v-18h18M254 110h18v18M272 272v18h-18M164 290h-18v-18"/></g><path d="M150 190l42 8" stroke="#f3f0ea" stroke-width="1.500"/><circle cx="150" cy="190" r="4" fill="#f3f0ea"/></svg></div>
   <h1>Thirds</h1><p>Point your phone at anything. Thirds finds the photo hiding in it, then walks you into the frame.</p><div id="err" role="alert"></div><button id="go">Open camera</button><div id="stat">Loading the shot finder</div></div>
-<script src="track.js"></script><script src="grade.js"></script><script src="fx.js"></script><script src="poses.js"></script><script src="app.js"></script>
+<script src="track.js"></script><script src="grade.js"></script><script src="fx.js"></script><script src="poses.js"></script><script src="direct.js"></script><script src="app.js"></script>
 </body>
 </html>

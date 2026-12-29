@@ -1,32 +1,17 @@
-/* Thirds: pose guides, drawn from joints. x,y in units of body height; hip at 0,0; y down. */
+/* Thirds: draws a person as one clean outline from joints. Used to show where to stand and to copy a pose. */
 (function (G) {
 'use strict';
-// head, neck, shoulders L/R, elbows, hands, hips L/R, knees, feet
-const P = {
-  'Easy stand': {h: [.01, -.41], n: [0, -.31], s: [[-.09, -.28], [.09, -.28]], e: [[-.12, -.14], [.13, -.14]], w: [[-.11, 0], [.08, -.02]], hp: [[-.055, 0], [.055, 0]], k: [[-.05, .23], [.08, .22]], f: [[-.05, .46], [.12, .45]]},
-  'Hand in pocket': {h: [-.02, -.41], n: [0, -.31], s: [[-.09, -.29], [.09, -.27]], e: [[-.15, -.15], [.12, -.13]], w: [[-.07, -.01], [.12, .01]], hp: [[-.055, 0], [.055, .01]], k: [[-.03, .23], [.1, .22]], f: [[-.04, .46], [.15, .44]]},
-  'Over the shoulder': {h: [.035, -.41], n: [0, -.31], s: [[-.075, -.29], [.07, -.27]], e: [[-.1, -.14], [.1, -.13]], w: [[-.07, 0], [.1, .01]], hp: [[-.05, 0], [.05, 0]], k: [[-.06, .23], [.05, .22]], f: [[-.1, .45], [.06, .46]]},
-  'Arms crossed': {h: [0, -.41], n: [0, -.31], s: [[-.1, -.28], [.1, -.28]], e: [[-.13, -.16], [.13, -.16]], w: [[.06, -.19], [-.06, -.17]], hp: [[-.06, 0], [.06, 0]], k: [[-.07, .23], [.07, .23]], f: [[-.09, .46], [.09, .46]]},
-  'Fix the hair': {h: [.02, -.41], n: [0, -.31], s: [[-.09, -.28], [.09, -.3]], e: [[-.13, -.14], [.19, -.38]], w: [[-.07, -.01], [.07, -.46]], hp: [[-.055, 0], [.055, .01]], k: [[-.03, .23], [.09, .21]], f: [[-.03, .46], [.13, .43]]},
-  'Mid-stride': {h: [.03, -.41], n: [.01, -.31], s: [[-.08, -.28], [.09, -.28]], e: [[-.14, -.16], [.12, -.15]], w: [[-.1, -.04], [.17, -.05]], hp: [[-.05, 0], [.05, 0]], k: [[-.1, .21], [.12, .2]], f: [[-.2, .41], [.13, .45]]},
-  'Walk away': {h: [0, -.41], n: [0, -.31], s: [[-.09, -.28], [.09, -.28]], e: [[-.13, -.15], [.13, -.14]], w: [[-.15, -.02], [.1, -.01]], hp: [[-.055, 0], [.055, 0]], k: [[-.05, .22], [.07, .19]], f: [[-.05, .46], [.09, .36]]},
-  'Lean on a wall': {h: [.08, -.4], n: [.06, -.3], s: [[-.02, -.28], [.14, -.27]], e: [[-.05, -.14], [.17, -.13]], w: [[0, -.02], [.1, -.02]], hp: [[-.05, 0], [.06, 0]], k: [[-.13, .22], [.06, .17]], f: [[-.2, .45], [.13, .33]]},
-  'Sit on a step': {h: [.02, -.37], n: [0, -.27], s: [[-.09, -.24], [.09, -.24]], e: [[-.14, -.09], [.14, -.08]], w: [[-.06, .02], [.1, .05]], hp: [[-.06, 0], [.06, 0]], k: [[-.12, .06], [.16, .04]], f: [[-.1, .28], [.2, .27]]},
-  'Knees up': {h: [-.03, -.36], n: [-.04, -.26], s: [[-.11, -.22], [.05, -.24]], e: [[-.1, -.07], [.13, -.14]], w: [[.05, -.03], [.2, -.1]], hp: [[-.06, .02], [.03, .02]], k: [[.12, -.12], [.2, -.1]], f: [[.13, .1], [.25, .1]]},
-  'Crouch': {h: [.02, -.36], n: [0, -.26], s: [[-.09, -.22], [.09, -.23]], e: [[-.15, -.08], [.14, -.09]], w: [[-.1, .02], [.05, -.02]], hp: [[-.05, .02], [.05, .02]], k: [[-.16, .06], [.15, 0]], f: [[-.1, .23], [.11, .24]]},
-  'Arms wide': {h: [0, -.42], n: [0, -.31], s: [[-.09, -.29], [.09, -.29]], e: [[-.23, -.35], [.23, -.34]], w: [[-.36, -.42], [.36, -.4]], hp: [[-.055, 0], [.055, 0]], k: [[-.08, .23], [.09, .22]], f: [[-.12, .46], [.14, .45]]}
-};
 let off = null;
-function body(x, p, s, extra) {
-  const L = (a, b, w) => { x.lineWidth = w * s + extra; x.beginPath(); x.moveTo(a[0] * s, a[1] * s); x.lineTo(b[0] * s, b[1] * s); x.stroke(); }; x.lineCap = x.lineJoin = 'round';
-  for (const i of [0, 1]) { L(p.hp[i], p.k[i], .085); L(p.k[i], p.f[i], .06); L(p.f[i], [p.f[i][0] + (i ? .035 : -.025), p.f[i][1] + .02], .045); }
-  x.lineWidth = .07 * s + extra; x.beginPath(); x.moveTo(p.s[0][0] * s, p.s[0][1] * s); x.lineTo(p.s[1][0] * s, p.s[1][1] * s); x.lineTo(p.hp[1][0] * s, p.hp[1][1] * s); x.lineTo(p.hp[0][0] * s, p.hp[0][1] * s); x.closePath(); x.fill(); x.stroke(); L(p.n, p.h, .05);
-  x.beginPath(); x.ellipse(p.h[0] * s, p.h[1] * s, .047 * s + extra / 2, .06 * s + extra / 2, 0, 0, 7); x.fill();
-  for (const i of [0, 1]) { L(p.s[i], p.e[i], .05); L(p.e[i], p.w[i], .04); }
+const STAND = [[.01, -.41], [.025, -.425], [-.005, -.425], [0, 0], [0, 0], [.085, -.28], [-.085, -.28], [.15, -.15], [-.12, -.14], [.07, -.02], [-.11, 0], [.055, 0], [-.055, 0], [.1, .22], [-.04, .23], [.13, .45], [-.05, .46]]; // body heights, hips at 0,0
+function body(x, P, u, extra) { // P: 17 points in px (null = not there), u: torso length in px
+  const L = (a, b, w) => { if (!P[a] || !P[b]) return; x.lineWidth = w * u + extra; x.beginPath(); x.moveTo(...P[a]); x.lineTo(...P[b]); x.stroke(); }; x.lineCap = x.lineJoin = 'round';
+  L(11, 13, .3); L(12, 14, .3); L(13, 15, .21); L(14, 16, .21); for (const f of [15, 16]) if (P[f]) { x.lineWidth = .17 * u + extra; x.beginPath(); x.moveTo(...P[f]); x.lineTo(P[f][0] + (f === 15 ? .1 : -.1) * u, P[f][1] + .07 * u); x.stroke(); }
+  const S = [P[5], P[6]], H = [P[11], P[12]]; if (S[0] && S[1]) { const h = H[0] && H[1] ? H : S.map(p => [p[0], p[1] + u]); x.lineWidth = .24 * u + extra; x.beginPath(); x.moveTo(...S[0]); x.lineTo(...S[1]); x.lineTo(...h[1]); x.lineTo(...h[0]); x.closePath(); x.fill(); x.stroke(); }
+  L(5, 7, .18); L(6, 8, .18); L(7, 9, .14); L(8, 10, .14);
+  if (P[0] && S[0] && S[1]) { const n = [(S[0][0] + S[1][0]) / 2, (S[0][1] + S[1][1]) / 2]; x.lineWidth = .17 * u + extra; x.beginPath(); x.moveTo(...n); x.lineTo(...P[0]); x.stroke(); }
+  if (P[0]) { x.beginPath(); x.ellipse(P[0][0], P[0][1] - .06 * u, .165 * u + extra / 2, .21 * u + extra / 2, 0, 0, 7); x.fill(); }
 }
-function draw(x, name, cx, cy, size, dpr, line = 2.2, color = '#fff') { // outline only, as one clean silhouette
-  const p = P[name]; if (!p) return; const w = Math.ceil(size * 1.1 * dpr), h = Math.ceil(size * 1.15 * dpr); off = off || document.createElement('canvas'); off.width = w; off.height = h; const o = off.getContext('2d');
-  o.setTransform(dpr, 0, 0, dpr, w / 2, h * .5); o.strokeStyle = o.fillStyle = color; body(o, p, size, line * 2); o.globalCompositeOperation = 'destination-out'; o.strokeStyle = o.fillStyle = '#000'; body(o, p, size, 0); o.globalCompositeOperation = 'source-over'; x.drawImage(off, cx - w / dpr / 2, cy - h / dpr / 2, w / dpr, h / dpr);
-}
-G.Poses = {names: Object.keys(P), draw};
+function draw(g, P, u, W, H, dpr, line, color, alpha = 1) { off = off || document.createElement('canvas'); const w = Math.round(W * dpr), h = Math.round(H * dpr); if (off.width !== w || off.height !== h) { off.width = w; off.height = h; } const o = off.getContext('2d'); o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, w, h); o.setTransform(dpr, 0, 0, dpr, 0, 0); o.globalCompositeOperation = 'source-over'; o.strokeStyle = o.fillStyle = color; body(o, P, u, line * 2); o.globalCompositeOperation = 'destination-out'; o.strokeStyle = o.fillStyle = '#000'; body(o, P, u, 0); g.save(); g.globalAlpha = alpha; g.drawImage(off, 0, 0, W, H); g.restore(); }
+const stand = (x, eyeY, size, to) => { const s = size / {ankle: .875, hip: .425, shoulder: .145}[to]; return {P: STAND.map(p => [x + p[0] * s, eyeY + (p[1] + .425) * s]), u: .29 * s}; };
+G.Figure = {draw, stand};
 })(window);
