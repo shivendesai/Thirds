@@ -17,7 +17,7 @@ function guide(I, p, w, h, r, eps) { const mi = box(I, w, h, r), mp = box(p, w, 
 /* light map: E(x) = a(x) * brightness + b(x), in stops, so edges stay clean at full size. mask: where the subject is (0..1) */
 function light(px, w, h, o, lt, mask) {
   const n = w * h, L = new Float32Array(n), f = maker(o), q = [0, 0, 0]; for (let i = 0, j = 0; i < n; i++, j += 4) { f(px[j] / 255, px[j + 1] / 255, px[j + 2] / 255, q); L[i] = q[0] * W[0] + q[1] * W[1] + q[2] * W[2]; }
-  const r = Math.max(3, Math.round(w / 14)), [a0, b0] = guide(L, L, w, h, r, .012), E = new Float32Array(n), m = mask ? box(mask, w, h, 1) : null; for (let i = 0; i < n; i++) { const B = a0[i] * L[i] + b0[i]; E[i] = lt.sh * (1 - step(.04, .42, B)) - lt.hi * step(.62, .97, B) + (m ? lt.sub * step(.25, .75, m[i]) * (1 - step(.45, .8, B)) - lt.bg * (1 - step(.1, .5, m[i])) : 0); }
+  const r = Math.max(3, Math.round(w / 14)), [a0, b0] = guide(L, L, w, h, r, .012), E = new Float32Array(n), m = mask ? box(mask, w, h, 1) : null; for (let i = 0; i < n; i++) { const B = a0[i] * L[i] + b0[i]; E[i] = lt.sh * (1 - step(.04, .42, B)) - lt.hi * step(.62, .97, B) - (lt.mid || 0) * step(.16, .5, B) * (1 - step(.86, .97, B)) + (m ? lt.sub * step(.25, .75, m[i]) * (1 - step(.45, .8, B)) - lt.bg * (1 - step(.1, .5, m[i])) : 0); }
   const [a, b] = guide(L, E, w, h, r, .004), t = new Uint8Array(n * 4); for (let i = 0; i < n; i++) { t[i * 4] = Math.round(clamp(a[i] / 6 + .5, 0, 1) * 255); t[i * 4 + 1] = Math.round(clamp(b[i] / 3 + .5, 0, 1) * 255); t[i * 4 + 3] = 255; } return t;
 }
 /* how noisy and how soft is this patch? noise in 0..255 units, blur 0 (crisp) .. 1 */

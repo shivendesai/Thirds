@@ -10,7 +10,7 @@ const set = {ar: store.get('ar', '3:4'), timer: 0, grid: store.get('grid', true)
 
 // ---------- staying alive: keep the screen on, notice when iOS kills the page, come straight back
 let awake = null; async function keepAwake() { try { if (navigator.wakeLock && running && !document.hidden && (!awake || awake.released)) awake = await navigator.wakeLock.request('screen'); } catch (e) {} }
-const life = store.get('life', null), bornAt = Date.now(), resume = !!(life && life.on && Date.now() - life.t < 15 * 60e3), VER = 6, fresh = store.get('ver', 0) !== VER, crashed = resume && !life.bg && !fresh; if (fresh) { store.set('ver', VER); store.set('lite', 0); store.set('log', []); } let lite = store.get('lite', 0);
+const life = store.get('life', null), bornAt = Date.now(), resume = !!(life && life.on && Date.now() - life.t < 15 * 60e3), VER = 7, fresh = store.get('ver', 0) !== VER, crashed = resume && !life.bg && !fresh; if (fresh) { store.set('ver', VER); store.set('lite', 0); store.set('log', []); } let lite = store.get('lite', 0);
 if (resume && !fresh) { const log = store.get('log', []); log.push({at: life.t, s: Math.round((life.t - life.t0) / 1000), m: life.m, ep: life.ep, bg: life.bg, lite, v: VER}); store.set('log', log.slice(-6)); if (crashed) store.set('lite', lite = Math.min(2, lite + 1)); }
 const beat = () => { if (running) store.set('life', {on: 1, t: Date.now(), t0: bornAt, m: mode, ep: winfo.ep, bg: document.hidden ? 1 : 0}); }; setInterval(beat, 2000); setTimeout(() => { if (running && lite) store.set('lite', lite - 1); }, 6 * 60e3);
 const kill = (...c) => { for (const x of c) if (x && x.getContext) { x.width = x.height = 0; } else if (x && x.close) x.close(); }; // give canvas memory back now, not whenever
@@ -91,7 +91,7 @@ async function find() {
     const im = await createImageBitmap(c); res = await ask({t: 'scan', im, opt: {minS: Math.max(.125, lens.min / zMax()), soft: clamp(lens.min / (lens.max * 1.4), .12, .45), ...(lite > 1 ? {tiles: 0} : {})}}, [im]); if (no !== scanNo) return;
   } catch (e) { if (no !== scanNo) return; stop(); toast('Couldn’t scan that. Try again.'); console.warn(e); return; }
   if (!res.shots.length) { stop(); toast('Nothing stands out here. Try another angle.', 2600); return; }
-  setTimeout(rest, 0); seen = res.seen; words(); await sleep(clamp(750 - (performance.now() - scanT0) + 450, 300, 900)); if (no !== scanNo) return; ruled = res.out; plan = res; pick = 0; const s = res.shots[0]; aim(s.r, s.label, s.tip, s.hero); if (DEBUG) console.log(JSON.stringify(res.ms), s.label);
+  setTimeout(rest, 0); seen = res.seen; words(); await sleep(clamp(750 - (performance.now() - scanT0) + 450, 300, 900)); if (no !== scanNo) return; ruled = res.out; plan = res; pick = 0; const s = res.shots[0]; aim(s.r, s.label, s.tip, s.hero); if (DEBUG) console.log(JSON.stringify(res.ms), s.label); if (res.dull && res.dull.top < -2.2) toast(res.dull.where ? `Not much here. Point further ${res.dull.where}.` : 'Not much here. Turn to where you can see far.', 4200);
 }
 function choose(i) { pick = i; const s = plan.shots[i]; ruled = i ? [] : plan.out; whyOn = false; zoomTo(lens.min, 240); aim(s.r, s.label, s.tip, s.hero); }
 

@@ -2,7 +2,7 @@
    scan(frame) = list subjects -> find light and horizon -> rule out clutter -> try hundreds of framings -> pick one and say why */
 'use strict';
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-importScripts('grade.js', ORT + 'ort.wasm.min.js'); // the plain build on purpose: the WebGPU one sends Safari's compiler into a memory runaway (WebKit bug 304810)
+importScripts('grade.js', 'depth.js', ORT + 'ort.wasm.min.js'); // the plain build on purpose: the WebGPU one sends Safari's compiler into a memory runaway (WebKit bug 304810)
 const DW = 480, DH = 640, NR = 224; let UR = 320, SM = 160;
 let LAB, RK, det, nima, sod, pro = null, EP = '', tDet = 0, tNima = 0;
 
@@ -15,7 +15,7 @@ async function fetchBuf(url, onp) {
 async function load(small) {
   if (small) { UR = 256; SM = 128; } ux = mk(UR, UR)[1]; ubuf = new Float32Array(3 * UR * UR);
   ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error'; EP = 'wasm';
-  const got = [0, 0, 0, 0], prog = () => postMessage({t: 'progress', v: Math.min(1, got.reduce((a, b) => a + b) / 32.6e6)}), js = u => fetch(u).then(r => r.json());
+  const got = [0, 0, 0, 0, 0], prog = () => postMessage({t: 'progress', v: Math.min(1, got.reduce((a, b) => a + b) / 38.8e6)}), js = u => fetch(u).then(r => r.json());
   // one model at a time, and the download is dropped as soon as its session exists
   const open = async (url, k, feed, twice) => {
     let b = await fetchBuf(url, g => { got[k] = g; prog(); }); const s = await ort.InferenceSession.create(b, {executionProviders: ['wasm'], graphOptimizationLevel: 'all', enableCpuMemArena: false}); b = null;
@@ -25,6 +25,7 @@ async function load(small) {
   [det, tDet] = await open('detect.onnx', 0, () => T('images', [1, 3, DH, DW]), true);
   [nima, tNima] = await open('nima.onnx', 1, () => T('x', [4, 3, NR, NR]));
   [sod] = await open('subject.onnx', 2, () => T('x', [1, 3, UR, UR]));
+  try { [scNet] = await open('scene.onnx', 4, () => T('x', [SB, 3, SR, SR])); } catch (e) { scNet = null; } // without it the finder falls back to subjects only
   try { [pro] = await open('grade.onnx', 3, () => ({...T('x', [1, 3, 256, 256]), ...T('s', [1, 18])})); } catch (e) { pro = null; } // the camera still works without it
   const [rk, lb] = await J; RK = rk.both; LAB = lb;
   postMessage({t: 'ready', ep: EP, tDet, tNima});
@@ -119,9 +120,10 @@ function analyse(im, dets = []) {
     if (!n1 || !n2) continue; r1 /= n1; r2 /= n2; const lim = Math.max(bot[Math.max(0, Math.round(cx - R * 1.6))] || 0, bot[Math.min(W - 1, Math.round(cx + R * 1.6))] || 0, bot[Math.min(W - 1, Math.round(cx))]), inSky = cy <= lim + R + 5; if (self.DBG) console.log('sun?', JSON.stringify({c: c / n, cx, cy, R, r1, r2, lim, sky, g0, wm: warm / n1})); if (!inSky || r1 - r2 < .035 || (r1 > .95 && r2 > .9)) continue;
     const wm = warm / n1; if (wm < .12 && (c / n > .004 || r1 - r2 < .1 || skyL / skyN > .62 || hot2(cx, cy) < .985)) continue; const score = (r1 - r2) + wm * .5; if (!sun || score > sun.score) sun = {warm: wm >= .12, x: (cx + .5) / W, y: (cy + .5) / H, r: Math.max(R / W * 1.7, .022), score};
   }
-  let g = 0; for (let i = 0; i < n; i++) g += gold[i] / n;
+  let g = 0, gt = 0, gs = 0, dusk = 0; for (let i = 0, j = 0; i < n; i++, j += 4) { g += gold[i] / n; if (gold[i]) { if (i < n / 2) gt++; if ((i / W | 0) < bot[i % W]) gs++; } if (p[j + 2] > 40 && p[j + 2] > p[j] * 1.35 && p[j + 2] > p[j + 1] * 1.1 && L[i] < .42) dusk += 1 / n; }
+  if (!sun && !(skyN > n * .04 && gs / skyN > .12) && (dusk > .02 || gt / n < .05)) { g = 0; gold.fill(0); } // a yellow line on the floor or a warm lamp is not golden hour
   const I = {l: null, a: null, b: null, e: integral(edge, W, H)}; ['l', 'a', 'b'].forEach((k, c) => { const v = new Float32Array(n); for (let i = 0; i < n; i++) v[i] = lab[i * 3 + c]; I[k] = integral(v, W, H); });
-  return {I, bot, skyOk, W, H, L: integral(L, W, H), sal: integral(sal, W, H), pop: integral(pop, W, H), edge: integral(edge, W, H), gold: integral(gold, W, H), s: sal, sky, hz, sun, golden: g, mean: L.reduce((a, b) => a + b, 0) / n};
+  return {I, bot, skyOk, W, H, L: integral(L, W, H), sal: integral(sal, W, H), pop: integral(pop, W, H), edge: integral(edge, W, H), gold: integral(gold, W, H), s: sal, sky, hz, sun, golden: g, dusk, gsky: skyN > n * .04 ? gs / skyN : 0, mean: L.reduce((a, b) => a + b, 0) / n};
 }
 
 const sodIn = (S, d) => { const [v, n] = boxSum(S.sod, SM, SM, d.x0, d.y0, d.x1, d.y1); return v / n; };
@@ -175,7 +177,7 @@ function groups(dets) { // neighbours of the same kind read as one subject: "pal
 }
 
 // ---------- framings
-let C0 = {hero: 2.336, place: 1.136, size: 1.7, sig: 0.85, life: 0.34, veh: 0.4, obj: 0.48, big: 0.335, det: 0.155, hz: 0.684, light: 0.753, clutter: 1.169, border: 1.729, wide: 1.6, deep: 0.203, rank: 0.452, nima: 0.66, blob: 0.372, small: 0.534, air: 0.5, cut: 1.525, sky: 0.335, need: 0.615, sod: 0.95, miss: 0.35, whole: 0.5, rim: 1.8}, G = {...C0};
+let C0 = {hero: 2.336, place: 1.136, size: 1.7, sig: 0.85, life: 0.34, veh: 0.4, obj: 0.48, big: 0.335, det: 0.155, hz: 0.684, light: 0.753, clutter: 1.169, border: 1.729, wide: 1.6, deep: 0.203, rank: 0.452, nima: 0.66, blob: 0.372, small: 0.534, air: 0.5, cut: 1.525, sky: 0.335, need: 0.615, sod: 0.95, miss: 0.35, whole: 0.5, rim: 1.8, scn: .55, star: 6, scene: .62, deepv: .95}, G = {...C0};
 const PT = [[1 / 3, 1 / 3], [2 / 3, 1 / 3], [1 / 3, 2 / 3], [2 / 3, 2 / 3]], clamp = (v, a, b) => Math.min(b, Math.max(a, v)), bell = (d, s) => Math.exp(-(d * d) / (s * s));
 const focus = d => d.kind === 'life' && !d.group ? {x: (d.x0 + d.x1) / 2, y: d.y0 + (d.y1 - d.y0) * ((d.y1 - d.y0) > (d.x1 - d.x0) * 1.2 ? .2 : .42)} : {x: (d.x0 + d.x1) / 2, y: (d.y0 + d.y1) / 2};
 const inside = (d, r) => { const w = Math.min(d.x1, r[2]) - Math.max(d.x0, r[0]), h = Math.min(d.y1, r[3]) - Math.max(d.y0, r[1]); return w <= 0 || h <= 0 ? 0 : w * h / (area(d) + 1e-9); };
@@ -201,7 +203,7 @@ function judge(c, dets, S) {
   w.hero = G.hero * h.hero * Math.min(1, keep / (big ? .55 : .97)) * (keep < (big ? .4 : .93) ? .35 : 1);
   const dT = Math.min(...PT.map(p => Math.hypot(fx - p[0], fy - p[1]))), dV = Math.min(Math.abs(fx - 1 / 3), Math.abs(fx - 2 / 3)), dC = Math.hypot(fx - .5, (fy - .5) * .8);
   w.place = G.place * Math.max(bell(dT, .16), .82 * bell(dV, .1), (fa > .3 ? .95 : .7) * bell(dC, .14));
-  const thin = clamp(Math.min(h.x1 - h.x0, (h.y1 - h.y0) * S.H / S.W) / Math.max(h.x1 - h.x0, (h.y1 - h.y0) * S.H / S.W), .3, 1), ideal = (h.kind === 'life' ? G.life : h.kind === 'vehicle' ? G.veh : h.kind === 'object' || h.kind === 'subject' ? G.obj : big ? G.big : G.det) * Math.sqrt(thin); w.size = G.size * bell(Math.log(Math.max(fa, .002) / ideal), G.sig);
+  const thin = clamp(Math.min(h.x1 - h.x0, (h.y1 - h.y0) * S.H / S.W) / Math.max(h.x1 - h.x0, (h.y1 - h.y0) * S.H / S.W), .3, 1), ideal = (h.kind === 'life' ? G.life : h.kind === 'vehicle' ? G.veh : h.kind === 'object' || h.kind === 'subject' ? G.obj : big ? G.big : G.det) * Math.sqrt(thin); w.size = G.size * bell(Math.log(Math.max(fa, .002) / ideal), G.sig); if (h.scene) { const D = S.dp; if (D && D.v > .25) { const vx = (D.x - x0) / s, vy = (D.y - y0) / s; if (vx > -.08 && vx < 1.08 && vy > -.08 && vy < 1.08) w.lead = D.v * (.9 * Math.max(bell(Math.min(Math.abs(vx - 1 / 3), Math.abs(vx - 2 / 3)), .11), .9 * bell(vx - .5, .09)) - 1.1 * clamp((.16 - Math.min(vx, 1 - vx)) / .16, 0, 1) - .8 * clamp((.16 - Math.min(vy, 1 - vy)) / .16, 0, 1)); else w.lead = -.5 * D.v; } w.size = G.size * (h.dp ? bell(Math.log(s / .55), .65) : .78 * bell(Math.log(Math.min(s, .8) / .8), .6)); w.place = G.place * (h.dp ? Math.max(w.place / G.place, .55) : .58); }
   w.horizon = 0; if (S.hz && S.hz > y0 && S.hz < y1) { const q = (S.hz - y0) / s; w.horizon = G.hz * Math.max(bell(q - 1 / 3, .07), bell(q - 2 / 3, .09), bell(q - .83, .08)) - .45 * bell(q - .5, .06); c.hq = q; }
   w.light = 0; if (S.sun) { const ux = (S.sun.x - x0) / s, uy = (S.sun.y - y0) / s; const dr = S.sun.r / 1.7, mg = Math.min(.2, dr / s) + .02, mv = Math.min(.16, dr * S.W / S.H / s) + .02; if (ux > mg && ux < 1 - mg && uy > mv && uy < 1 - mv) { const v = Math.max(bell(Math.abs(ux - .5) - 1 / 6, .07), .55 * bell(ux - .5, .06)); w.light = S.sun.warm ? G.light * (.75 + .75 * v) : .2; c.sq = [ux, uy]; } else if (ux > -mg && ux < 1 + mg && uy > -mv && uy < 1 + mv) w.light = S.sun.warm ? -3.5 : 0; }
   w.light += .8 * Math.min(1, mean(S, 'gold', {x0, y0, x1, y1}) * 1.6);
@@ -213,10 +215,11 @@ function judge(c, dets, S) {
   w.clutter = -G.clutter * Math.min(1.2, cl);
   const b = .055 * s, E = ['edge'].map(k => [[x0, y0, x1, y0 + b], [x0, y1 - b, x1, y1], [x0, y0, x0 + b, y1], [x1 - b, y0, x1, y1]].reduce((t, q) => t + mean(S, k, {x0: q[0], y0: q[1], x1: q[2], y1: q[3]}), 0) / 4)[0]; w.border = -G.border * Math.min(1, E * 2.2);
   { const T = S.sod[S.sod.length - 1] / SM / SM; if (T > .002) { const b = .03 * s, rim = [[x0, y0, x1, y0 + b], [x0, y1 - b, x1, y1], [x0, y0, x0 + b, y1], [x1 - b, y0, x1, y1]].reduce((t, q) => t + sodIn(S, {x0: q[0], y0: q[1], x1: q[2], y1: q[3]}), 0) / 4, all = sodIn(S, {x0, y0, x1, y1}) * s * s / T; w.sod = G.whole * Math.min(1, all) - G.rim * Math.min(1, rim * 2.5); } }
+  if (h.scene && !(S.dp && S.dp.v > .25)) { let cut = 0; for (const q of S.sub.list) { if (q.n < .008 || q.v < .55) continue; const k = inside(q, c.r); if (k > .06 && k < .95) cut = Math.max(cut, q.v * Math.min(1, (1 - k) * 4)); } w.cut = -1.5 * cut; }
   const dark = mean(S, 'L', {x0, y0, x1, y1}); w.dark = dark < .13 ? -(.13 - dark) * 7 : 0;
   if (h.kind === 'life' || h.kind === 'vehicle') { const room = fy > .5 && fh > .6 ? -.2 : 0; w.room = room - (cy - y0 < .03 * s && !big ? .35 : 0); }
-  const fill = Math.max((h.x1 - h.x0), (h.y1 - h.y0)); w.zoom = -G.wide * Math.max(0, s - .4) * 1.7 * (fill > .55 ? .35 : fill > .4 ? .7 : 1) - G.deep * Math.max(0, Math.log2((S.soft || .16) / s));
-  { const m = Math.min((h.x0 - x0) / s, (x1 - h.x1) / s, (h.y0 - y0) / s, (y1 - h.y1) / s); const need = h.blob || h.sub ? .07 : .045; w.air = big ? 0 : -(G.air + (h.blob || h.sub ? .6 : 0)) * clamp((need - m) / need, 0, 1); }
+  const fill = Math.max((h.x1 - h.x0), (h.y1 - h.y0)); w.zoom = -G.wide * Math.max(0, s - (h.scene ? .7 : .4)) * 1.7 * (h.scene ? .5 : fill > .55 ? .35 : fill > .4 ? .7 : 1) - G.deep * Math.max(0, Math.log2((S.soft || .16) / s));
+  { const m = Math.min((h.x0 - x0) / s, (x1 - h.x1) / s, (h.y0 - y0) / s, (y1 - h.y1) / s); const need = h.blob || h.sub ? .07 : .045; w.air = big || h.scene ? 0 : -(G.air + (h.blob || h.sub ? .6 : 0)) * clamp((need - m) / need, 0, 1); }
   const hs = 1 - G.need + G.need * Math.min(1, h.hero / .7); w.place *= hs; w.size *= hs; c.w = w; c.j = Object.values(w).reduce((a, b) => a + b, 0); return c;
 }
 const ov = (a, b) => iou({x0: a[0], y0: a[1], x1: a[2], y1: a[3]}, {x0: b[0], y0: b[1], x1: b[2], y1: b[3]});
@@ -253,8 +256,9 @@ const zs = a => { const m = a.reduce((x, y) => x + y, 0) / a.length, s = Math.sq
 
 // ---------- words
 function describe(c, dets, S, heroes) {
+  if (c.h.scene) return describeScene(c, S);
   const h = c.h, near = h.kind === 'detail' && dets.filter(d => d.kind !== 'clutter' && d.conf > .3 && inside(d, c.r) > .45 && area(d) / (c.s * c.s) > .08).sort((a, b) => b.hero - a.hero)[0], one = h.group ? h.name : h.label === 'skyline shape' ? 'landmark' : near ? near.label : h.kind === 'detail' ? 'subject' : h.label, gold = S.golden > .06 || (S.sun && S.golden > .025), why = [], tips = [];
-  const inF = heroes.filter(o => o !== h && !(h.parts && h.parts.includes(o)) && o.kind !== 'clutter' && !o.blob && o.label !== 'subject' && o.kind !== 'light' && (o.group ? o.name : o.label) !== one && o.label !== h.label && o.conf > .32 && inside(o, c.r) > .8 && area(o) / (c.s * c.s) > .02).slice(0, 1);
+  const inF = heroes.filter(o => o !== h && !o.scene && !o.fake && !(h.parts && h.parts.includes(o)) && o.kind !== 'clutter' && !o.blob && o.label !== 'subject' && o.kind !== 'light' && (o.group ? o.name : o.label) !== one && o.label !== h.label && o.conf > .32 && inside(o, c.r) > .8 && area(o) / (c.s * c.s) > .02).slice(0, 1);
   const f0 = focus(h); let label = h.kind === 'light' ? (gold ? 'golden light' : 'bright sky') : h.kind === 'detail' ? (h.blob && f0.y < (S.hz || 0) ? 'shape against the sky' : S.hz && c.hq ? 'open horizon' : 'this detail') : one; if (c.sq && h.kind !== 'light') label += gold ? ' at golden hour' : ' in the light'; else if (inF.length) label += ' and ' + (inF[0].group ? inF[0].name : inF[0].label);
   if (near && !c.sq) label = near.label; if (label.startsWith('subject and ')) label = label.slice(12); else if (label === 'subject' && inF.length) label = inF[0].group ? inF[0].name : inF[0].label;
   const f = focus(h), fx = (f.x - c.r[0]) / c.s, fy = (f.y - c.r[1]) / c.s;
@@ -274,7 +278,9 @@ async function scan(im, opt) {
   const dets0 = kc ? kc.d.map(d => ({...d})) : await look(im, tiles), t1 = performance.now(), S = kc ? kc.S : analyse(im, dets0); if (!S.sub) { S.sub = await subjects(im); S.sod = integral(S.sub.m, SM, SM); }
   const subs = S.sub.list, dets = rate(dets0, S), minS = Math.max(.125, opt.minS || .24); S.soft = opt.soft || .16; if (opt.ck && !kc) MEMO.set(opt.ck, {d: dets0.map(d => ({...d})), S, t: new Map()});
   let singles = dets.filter(d => d.kind !== 'clutter' && d.hero > .12).slice(0, 7); const heroes = [...singles, ...groups(dets).slice(0, 3)];
+  if (scNet) { if (!S.co) { S.dp = depthOf(im); S.co = await worth(im, COARSE); } warm(S, S.co[0].p); }
   if (S.sun) heroes.push({x0: S.sun.x - S.sun.r, y0: S.sun.y - S.sun.r, x1: S.sun.x + S.sun.r, y1: S.sun.y + S.sun.r, label: 'light', kind: 'light', w: .85, hero: S.sun.warm ? .55 + Math.min(.3, S.golden * 1.5) : .3, conf: 1});
+  if (scNet) { heroes.push(...sceneHeroes(S, minS, dets)); }
   const bestH = heroes.reduce((m, h) => Math.max(m, h.hero), 0), large = dets.some(d => d.kind === 'life' && area(d) > .12);
   const main = subs.length ? subs[0].n : 0, taken = [];
   for (const d of dets) if (d.kind !== 'clutter') { const c = subs.find(c => iou(c, d) > .45); d.hero *= c ? 1 + .45 * c.v : 1 - G.miss * (1 - Math.min(1, sodIn(S, d) * 2)); if (c && iou(c, d) > .6) taken.push(c); }
@@ -288,17 +294,24 @@ async function scan(im, opt) {
     pk.sort((a, b) => b.v - a.v); const top = pk[0].v + 1e-6; const pick = []; for (const p of pk) if (pick.length < 3 && !pick.some(q => iou(p, q) > .1) && !dets.some(d => d.kind === 'life' && inside(d, [p.x0, p.y0, p.x1, p.y1]) > .3)) pick.push(p);
     for (const p of pick) heroes.push({...p, label: 'detail', kind: 'detail', w: .4, hero: .32 * p.v / top, conf: 1, sal: p.v});
   }
-  const all = candidates(heroes, S, minS).map(c => judge(c, dets, S)).sort((a, b) => b.j - a.j), short = []; const perH = new Map();
-  for (const c of all) { if (short.length >= (opt.n || 16)) break; if ((perH.get(c.h) || 0) >= 6 || short.some(q => ov(q.r, c.r) > .8)) continue; perH.set(c.h, (perH.get(c.h) || 0) + 1); short.push(c); }
+  if (scNet) { // a flat poster with a face on it is not a person, and a bare floor is not a subject
+    const chk = heroes.filter(h => !h.scene && h.kind !== 'light').sort((a, b) => b.hero - a.hero).slice(0, 8), around = h => { const w = h.x1 - h.x0, q = h.y1 - h.y0, s = clamp(Math.max(w, q) * 1.35, .1, 1), x = clamp((h.x0 + h.x1) / 2 - s / 2, 0, 1 - s), y = clamp((h.y0 + h.y1) / 2 - s / 2, 0, 1 - s); return [x, y, x + s, y + s]; };
+    (await worth(im, chk.map(around))).forEach((e, i) => { const h = chk[i], f = fake(e, h, S); h.e = e; h.hero *= f; h.fake = f < .3; if (h.parts) for (const p of h.parts) p.hero *= f; });
+    { const q = S.co[0].p, out = q[2] + q[5] + q[6] + q[11] + q[8] + q[9]; if (out < .25 && heroes.some(h => h.scene)) for (let i = heroes.length - 1; i >= 0; i--) { const h = heroes[i]; if (h.kind === 'detail' && !h.sub) heroes.splice(i, 1); } } // indoors, an unnamed patch is just a patch
+  }
+  const star = f => heroes.reduce((m, h) => h.scene || h.fake || !f(h) || h.kind === 'light' || h.kind === 'nature' || h.kind === 'place' || h.blob || h.kind === 'detail' || atEdge(h) ? m : Math.max(m, h.hero), 0); S.star = star(() => 1); S.named = star(h => h.label !== 'subject'); // a clear subject beats a nice view of everything
+  if (opt.dbg) console.log('star', S.star, heroes.map(h => h.label + ' ' + h.kind + ' ' + h.hero.toFixed(2)).join(', '));
+  const all = candidates(heroes, S, minS).concat(scenes(heroes, minS)).map(c => judge(c, dets, S)).sort((a, b) => b.j - a.j), short = []; const perH = new Map();
+  for (const c of all) { if (short.length >= (opt.n || 16)) break; if ((perH.get(c.h) || 0) >= (c.h.dp ? 5 : c.h.scene ? 2 : 6) || short.some(q => ov(q.r, c.r) > .8)) continue; perH.set(c.h, (perH.get(c.h) || 0) + 1); short.push(c); }
   const t2 = performance.now(), tv = await tasteMemo(im, short.map(c => c.r), S, dets, opt.ck && MEMO.get(opt.ck)), za = zs(tv.map(t => t.rank)), zb = zs(tv.map(t => t.nima));
-  short.forEach((c, i) => { c.nima = tv[i].nima; c.total = c.j + G.rank * za[i] + G.nima * zb[i]; }); short.sort((a, b) => b.total - a.total);
+  const ev = scNet ? await worth(im, short.map(c => c.r)) : null; short.forEach((c, i) => { c.nima = tv[i].nima; c.total = c.j + G.rank * za[i] + G.nima * zb[i]; if (ev) { c.e = ev[i]; c.total += G.scn * clamp(ev[i].lo, -3.5, 3.5); if (c.h.fake) c.total -= 4; if (S.dp.v < .25 && c.h.kind !== 'life' && c.h.kind !== 'vehicle') c.total -= 3 * clamp((sum(ev[i].p, FLOOR) - .3) / .35, 0, 1); if (c.h.scene) c.total -= c.h.dp ? 3 * clamp((S.named - .4) / .4, 0, 1) : G.star * clamp((S.star - .3) / .5, 0, 1); if ((c.h.kind === 'detail' || c.h.blob) && c.h.label !== 'skyline shape') c.total -= 2.4 * clamp((1.2 - ev[i].lo) / 1.5, 0, 1); } }); short.sort((a, b) => b.total - a.total);
   if (!short.length) { const h = heroes[0] || dets.filter(d => d.kind !== 'clutter')[0] || {x0: .2, y0: .2, x1: .8, y1: .8, label: 'scene', kind: 'detail', hero: .1, conf: 1, w: .3}, q = [.02, .02, .98, .98]; short.push({r: q, s: .96, h, total: 0, nima: 0, w: {}, near: true}); }
   const picks = []; for (const c of short) if (picks.length < 3 && !picks.some(q => ov(q.r, c.r) > .5)) picks.push(c);
   const box = d => ({x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1, label: d.label, kind: d.kind, conf: d.conf});
   const shots = picks.map(c => ({r: c.r, score: c.total, nima: c.nima, w: c.w, hero: box(c.h), ...describe(c, dets, S, heroes), ...(c.near ? {tip: 'Fills the frame. Step back a little for breathing room.'} : {})})), b = picks[0];
   const seen = dets.filter(d => area(d) > .002).slice(0, 7).map(box); if (S.sun) seen.push({x0: S.sun.x - S.sun.r, y0: S.sun.y - S.sun.r, x1: S.sun.x + S.sun.r, y1: S.sun.y + S.sun.r, label: 'sun', kind: 'light', conf: 1});
-  const out = b ? dets.filter(d => d !== b.h && !(b.h.parts || []).includes(d) && inside(d, b.r) < .5 && ((x, y) => x < b.r[0] || x > b.r[2] || y < b.r[1] || y > b.r[3])((d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2) && area(d) > .004 && d.label !== b.h.label).sort((p, q) => area(q) - area(p)).slice(0, 4).map(d => ({...box(d), why: atEdge(d) ? d.label + ' cut by the edge' : d.label})) : [];
-  return {shots, seen, out, hz: S.hz, sun: S.sun && {x: S.sun.x, y: S.sun.y, r: S.sun.r}, golden: S.golden, mean: S.mean, ms: {det: t1 - t0, search: t2 - t1, taste: performance.now() - t2, n: all.length}};
+  const out = b ? dets.filter(d => d !== b.h && !(b.h.parts || []).includes(d) && inside(d, b.r) < .5 && ((x, y) => x < b.r[0] || x > b.r[2] || y < b.r[1] || y > b.r[3])((d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2) && area(d) > .004 && d.label !== b.h.label).sort((p, q) => area(q) - area(p)).slice(0, 4).map(d => ({...box(d), why: d.fake ? 'ad' : atEdge(d) ? d.label + ' cut by the edge' : d.label})) : [];
+  return {shots, seen, out, dull: scNet ? dull(S, picks) : null, vp: S.dp && S.dp.v > .25 ? [S.dp.x, S.dp.y, S.dp.v] : null, hz: S.hz, sun: S.sun && {x: S.sun.x, y: S.sun.y, r: S.sun.r}, golden: S.golden, mean: S.mean, ms: {det: t1 - t0, search: t2 - t1, taste: performance.now() - t2, n: all.length}};
 }
 
 // ---------- the finish: read the photo, decide the grade
@@ -307,7 +320,7 @@ async function grade(im) {
   const t0 = performance.now(), {clamp, step} = GRADE, A = 65536, x = new Float32Array(3 * A); gx.imageSmoothingQuality = 'high'; gx.drawImage(im, 0, 0, 256, 256); const p = gx.getImageData(0, 0, 256, 256).data; for (let i = 0, j = 0; i < A; i++, j += 4) { x[i] = p[j] / 255; x[A + i] = p[j + 1] / 255; x[2 * A + i] = p[j + 2] / 255; }
   let o = new Array(15).fill(0); const sm = new Float32Array(3 * 4096); for (let c = 0; c < 3; c++) for (let y = 0; y < 256; y++) for (let q = 0; q < 256; q++) sm[c * 4096 + (y >> 2) * 64 + (q >> 2)] += x[c * A + y * 256 + q] / 16;
   if (pro) { const L = new Float32Array(4096), me = [0, 0, 0], sd = [0, 0, 0]; let ch = 0; for (let i = 0; i < 4096; i++) { const r = sm[i], g = sm[4096 + i], b = sm[8192 + i]; L[i] = r * .2126 + g * .7152 + b * .0722; ch += (Math.max(r, g, b) - Math.min(r, g, b)) / 4096; me[0] += r / 4096; me[1] += g / 4096; me[2] += b / 4096; } for (let c = 0; c < 3; c++) { let v = 0; for (let i = 0; i < 4096; i++) v += (sm[c * 4096 + i] - me[c]) ** 2; sd[c] = Math.sqrt(v / 4095); } L.sort(); const s = new Float32Array([...[.01, .05, .2, .35, .5, .65, .8, .95, .99].map(f => qt(L, f)), ...me, ...sd, ch, 0, 0]), f = {x: new ort.Tensor('float32', x, [1, 3, 256, 256]), s: new ort.Tensor('float32', s, [1, 18])}, r = await pro.run(f); o = Array.from(r.o.data, v => Math.round(v * 1000) / 1000); free(f.x, f.s, r.o); }
-  const dets = await detect(im, .25), S = analyse(im, dets), sub = await subjects(im), GH = Math.round(GW * im.height / im.width), f = GRADE.maker(o), q = [0, 0, 0], m = new Uint8Array(GW * GH), [c2, x2] = mk(GW, GH); x2.imageSmoothingQuality = 'high'; x2.drawImage(im, 0, 0, GW, GH); const d = x2.getImageData(0, 0, GW, GH).data, L = [], In = [], Out = []; let sat = 0, green = 0, blue = 0;
+  const dets = await detect(im, .25), S = analyse(im, dets), all = scNet ? (await worth(im, [[0, 0, 1, 1]]))[0] : null, place = all && all.p, sub = (place && warm(S, place), await subjects(im)), GH = Math.round(GW * im.height / im.width), f = GRADE.maker(o), q = [0, 0, 0], m = new Uint8Array(GW * GH), [c2, x2] = mk(GW, GH); x2.imageSmoothingQuality = 'high'; x2.drawImage(im, 0, 0, GW, GH); const d = x2.getImageData(0, 0, GW, GH).data, L = [], In = [], Out = []; let sat = 0, green = 0, blue = 0;
   for (let y = 0; y < GH; y++) for (let X = 0; X < GW; X++) { const i = y * GW + X, v = sub.m[Math.min(SM - 1, Math.floor((y + .5) / GH * SM)) * SM + Math.min(SM - 1, Math.floor((X + .5) / GW * SM))]; m[i] = Math.round(v * 255); f(d[i * 4] / 255, d[i * 4 + 1] / 255, d[i * 4 + 2] / 255, q); const l = q[0] * .2126 + q[1] * .7152 + q[2] * .0722, mx = Math.max(...q), mn = Math.min(...q); L.push(l); if (v > .6) In.push(l); else if (v < .15) Out.push(l); sat += (mx - mn) / (mx + .05); if (q[1] > q[0] * 1.06 && q[1] > q[2] * 1.15) green++; if (q[2] > q[0] * 1.12 && l > .25) blue++; }
   const n = L.length, asc = (a, b) => a - b; L.sort(asc); In.sort(asc); Out.sort(asc); sat /= n; green /= n; blue /= n; const med = qt(L, .5), p10 = qt(L, .1), p25 = qt(L, .25), p95 = qt(L, .95), hot = L.filter(v => v > .94).length / n, spread = p95 - qt(L, .05), cover = In.length / n, clear = cover > .02 && cover < .7 && Out.length > n * .15;
   const ppl = dets.filter(e => e.label === 'person' && e.conf > .3), pa = ppl.reduce((a, e) => Math.max(a, area(e)), 0), life = dets.filter(e => e.kind === 'life' && e.label !== 'person' && e.conf > .35 && area(e) > .04)[0], food = dets.filter(e => /pastry|cake|pizza|burger|sandwich|salad|sushi|taco|fruit|drink|coffee|food|pasta|donut|croissant|dessert|ice cream|strawberry|wine|cocktail/.test(e.label) && area(e) > .05)[0], night = med < .17, indoor = dets.some(e => INDOOR.test(e.label) && area(e) > .03), gold = !indoor && !night && (S.golden > .12 || !!(S.sun && S.sun.warm)) && !!(S.sky || S.hz || S.sun);
@@ -315,22 +328,23 @@ async function grade(im) {
   if (clear) { Ls = qt(In, .5); Lb = qt(Out, .5); // only a subject that is dark against its own background gets lifted: the light is fixed, not the subject
     const gap = Lb - Ls; if (gap > .07 && Ls < .42) { const sil = Ls < .12 && (S.sun || gold) ? .25 : 1; li.sub = clamp(2.2 * Math.log2(Math.min(.42, Lb * .85) / Math.max(.05, Ls)) * .95, 0, pa > .02 ? 1.25 : 1.4) * step(.07, .2, gap) * sil; } if (li.sub < .1 && !night && Lb > .3 && cover > .04) li.bg = .12; }
   li.sh = clamp((.2 - p25) * 2.6, 0, .5) * (night ? .35 : 1) * (gold ? .7 : 1); li.hi = clamp((hot - .02) * 5, 0, .5);
-  const busy = clamp((spread - .7) / .2, 0, 1) * .8 + .2 * (p10 < .03), vivid = clamp((sat - .42) / .2, 0, 1), st = {con: .16 * (1 - .8 * busy), vib: .24 * (1 - .8 * vivid)}; let kind = '';
+  const busy = clamp((spread - .7) / .2, 0, 1) * .8 + .2 * (p10 < .03), vivid = clamp((sat - .42) / .2, 0, 1), st = {con: .16 * (1 - .8 * busy), vib: .24 * (1 - .8 * vivid)}; let kind = ''; const lamps = !night && !gold && !(S.sun) && pa < .06 && !food && !life && !!all && (all.lamp > (place[2] + place[5] + place[6] + place[11] > .5 ? .4 : -.9) || (all.lamp > -2.2 && S.dusk > .02 && place[2] + place[5] + place[6] + place[11] < .3));
   if (night) { kind = 'night'; Object.assign(st, {con: .16 * (1 - busy * .7) * clamp(p10 / .05, .15, 1), split: .4, sc: [-.02, .005, .04], hc: [.04, .015, -.02], hal: .14, vib: .14 * (1 - vivid)}); }
   else if (gold) { kind = 'golden'; Object.assign(st, {temp: .07, split: .55, sc: [-.015, 0, .035], hc: [.06, .025, -.045], glow: .1, vib: .22 * (1 - vivid * .8)}); }
+  else if (lamps) { kind = 'lights'; li.mid = clamp((med - .24) * 2.6, 0, .95); li.hi = Math.max(li.hi, .1); li.sh = Math.min(li.sh, .15); li.sub = Math.min(li.sub, .6); Object.assign(st, {con: .34 * (1 - busy * .45), temp: -.1, split: .8, sc: [-.03, .004, .055], hc: [.035, .012, -.015], hal: .16, vib: .3 * (1 - vivid * .7), vig: .26}); }
   else if (pa > .06) { kind = 'portrait'; Object.assign(st, {con: .1 * (1 - busy), split: .4, sc: [.005, .005, .01], hc: [.035, .016, -.015], vib: .15 * (1 - vivid)}); }
   else if (food) { kind = 'food'; Object.assign(st, {temp: .04, vib: .2 * (1 - vivid * .8)}); }
   else if (green + blue > .3 && !indoor) { kind = 'landscape'; Object.assign(st, {con: .2 * (1 - busy * .7), vib: .32 * (1 - vivid * .8), split: .35, sc: [-.02, .008, .03], hc: [.03, .015, -.01]}); }
-  if (clear && cover < .4) st.vig = .09;
+  if (clear && cover < .4 && !st.vig) st.vig = .09;
   for (const k in li) li[k] = Math.round(li[k] * 1000) / 1000; for (const k in st) if (typeof st[k] === 'number') st[k] = Math.round(st[k] * 1000) / 1000;
   // what actually changed, in plain words
   const L0 = []; for (let i = 0; i < 4096; i++) L0.push(sm[i] * .2126 + sm[4096 + i] * .7152 + sm[8192 + i] * .0722); L0.sort(asc); const dm = med - qt(L0, .5), g3 = f(.5, .5, .5, [0, 0, 0]), cast = g3[0] - g3[2], who = pa > .02 ? (ppl.length > 1 ? 'the people' : 'the person') : life ? 'the ' + life.label : 'the subject';
-  if (li.sub > .15) why.push('Lit up ' + who); else if (dm > .05) why.push('Brightened'); else if (dm < -.05) why.push('Brought exposure down'); if (li.sh > .15 && why.length < 2) why.push('Opened the shadows'); if (li.hi > .12) why.push('Held the highlights'); if (Math.abs(cast) > .025) why.push(cast > 0 ? 'Warmed it' : 'Took out a warm cast'); if (kind) why.push({night: 'Night grade', golden: 'Golden grade', portrait: 'Portrait grade', food: 'Food grade', landscape: 'Landscape grade'}[kind]);
+  if (li.sub > .15) why.push('Lit up ' + who); else if (dm > .05) why.push('Brightened'); else if (dm < -.05) why.push('Brought exposure down'); if (li.sh > .15 && why.length < 2) why.push('Opened the shadows'); if (li.hi > .12) why.push('Held the highlights'); if (Math.abs(cast) > .025) why.push(cast > 0 ? 'Warmed it' : 'Took out a warm cast'); if (kind) why.push({night: 'Night grade', lights: 'City light grade', golden: 'Golden grade', portrait: 'Portrait grade', food: 'Food grade', landscape: 'Landscape grade'}[kind]);
   const lk = 280 / Math.max(im.width, im.height), lw = Math.round(im.width * lk), lh = Math.round(im.height * lk), [, lx] = mk(lw, lh); lx.imageSmoothingQuality = 'high'; lx.drawImage(im, 0, 0, lw, lh); const lean = GRADE.lean(lx.getImageData(0, 0, lw, lh).data, lw, lh);
-  let s = ''; for (const v of m) s += String.fromCharCode(v); return {lean, o, li, st, kind, why, w: GW, h: GH, m: btoa(s), dbg: {Ls, Lb, cover, med, p10, p25, hot, sat, spread, gold: S.golden, pa, ms: performance.now() - t0}};
+  let s = ''; for (const v of m) s += String.fromCharCode(v); return {lean, o, li, st, kind, why, w: GW, h: GH, m: btoa(s), dbg: {lamp: all ? all.lamp : 0, Ls, Lb, cover, med, p10, p25, hot, sat, spread, gold: S.golden, pa, ms: performance.now() - t0}};
 }
 
-importScripts('people.js');
+importScripts('people.js', 'scene.js');
 let queue = Promise.resolve();
 onmessage = e => {
   const m = e.data;
