@@ -35,6 +35,7 @@ async function load(small) {
 const mk = (w, h) => { const c = new OffscreenCanvas(w, h); return [c, c.getContext('2d', {willReadFrequently: true})]; };
 const [dc, dx] = mk(DW, DH), dbuf = new Float32Array(3 * DW * DH);
 const iou = (a, b) => { const w = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), h = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0); if (w <= 0 || h <= 0) return 0; const i = w * h; return i / ((a.x1 - a.x0) * (a.y1 - a.y0) + (b.x1 - b.x0) * (b.y1 - b.y0) - i + 1e-9); };
+let HINT = null;
 async function detect(im, conf = .16, z = null) {
   const [zx, zy, zs2] = z || [0, 0, 1], sw = im.width * zs2, sh = im.height * zs2, k = Math.min(DW / sw, DH / sh), w = Math.round(sw * k), h = Math.round(sh * k);
   dx.fillStyle = '#727272'; dx.fillRect(0, 0, DW, DH); dx.imageSmoothingQuality = 'high'; dx.drawImage(im, zx * im.width, zy * im.height, sw, sh, 0, 0, w, h);
@@ -42,6 +43,7 @@ async function detect(im, conf = .16, z = null) {
   for (let i = 0, j = 0; i < A; i++, j += 4) { dbuf[i] = p[j] / 255; dbuf[i + A] = p[j + 1] / 255; dbuf[i + 2 * A] = p[j + 2] / 255; }
   const inp = new ort.Tensor('float32', dbuf, [1, 3, DH, DW]), o = await det.run({images: inp}), B = o.boxes.data, S = o.score.data, C = o.cls.data, N = S.length, c = [];
   for (let a = 0; a < N; a++) {
+    if (HINT && S[a] >= .035 && S[a] < .9) { const bw = B[2 * N + a] / w, bh = B[3 * N + a] / h, x = B[a] / w, y = B[N + a] / h, m = Math.max(bw, bh) * zs2; if (m > .045 && m < .6) HINT.push({x0: Math.max(0, x - bw / 2), y0: Math.max(0, y - bh / 2), x1: Math.min(1, x + bw / 2), y1: Math.min(1, y + bh / 2), c: S[a], z: [zx, zy, zs2], label: LAB[C[a]][0], lk: LAB[C[a]][3]}); }
     if (S[a] < conf) continue; const L = LAB[C[a]]; if (S[a] < conf || (S[a] < .27 && (L[3] === 'place' || L[3] === 'nature' || L[3] === 'clutter'))) continue; const cx = B[a], cy = B[N + a], bw = B[2 * N + a], bh = B[3 * N + a];
     const d = {x0: Math.max(0, (cx - bw / 2) / w), y0: Math.max(0, (cy - bh / 2) / h), x1: Math.min(1, (cx + bw / 2) / w), y1: Math.min(1, (cy + bh / 2) / h), conf: S[a], label: L[0], plural: L[1], w: L[2], kind: L[3]};
     if (d.x1 - d.x0 > .012 && d.y1 - d.y0 > .012) c.push(d);
@@ -177,7 +179,7 @@ function groups(dets) { // neighbours of the same kind read as one subject: "pal
 }
 
 // ---------- framings
-let C0 = {hero: 2.336, place: 1.136, size: 1.7, sig: 0.85, life: 0.34, veh: 0.4, obj: 0.48, big: 0.335, det: 0.155, hz: 0.684, light: 0.753, clutter: 1.169, border: 1.729, wide: 1.6, deep: 0.203, rank: 0.452, nima: 0.66, blob: 0.372, small: 0.534, air: 0.5, cut: 1.525, sky: 0.335, need: 0.615, sod: 0.95, miss: 0.35, whole: 0.5, rim: 1.8, scn: .55, star: 6, scene: .62, deepv: .95}, G = {...C0};
+let C0 = {hero: 2.336, place: 1.136, size: 1.7, sig: 0.85, life: 0.34, veh: 0.4, obj: 0.48, big: 0.335, det: 0.155, hz: 0.684, light: 0.753, clutter: 1.169, border: 1.729, wide: 1.6, deep: 0.203, rank: 0.452, nima: 0.66, blob: 0.372, small: 0.534, air: 0.5, cut: 1.525, sky: 0.335, need: 0.615, sod: 0.95, miss: 0.35, whole: 0.5, rim: 1.8, scn: .55, star: 6, scene: .62, deepv: .95, gmax: 28, gsod: 0, gpar: 3, gcut: 2.2, gtight: 1.2, gmin: -1, ghero: 1, gemw: .32, gwide: 5.5}, G = {...C0};
 const PT = [[1 / 3, 1 / 3], [2 / 3, 1 / 3], [1 / 3, 2 / 3], [2 / 3, 2 / 3]], clamp = (v, a, b) => Math.min(b, Math.max(a, v)), bell = (d, s) => Math.exp(-(d * d) / (s * s));
 const focus = d => d.kind === 'life' && !d.group ? {x: (d.x0 + d.x1) / 2, y: d.y0 + (d.y1 - d.y0) * ((d.y1 - d.y0) > (d.x1 - d.x0) * 1.2 ? .2 : .42)} : {x: (d.x0 + d.x1) / 2, y: (d.y0 + d.y1) / 2};
 const inside = (d, r) => { const w = Math.min(d.x1, r[2]) - Math.max(d.x0, r[0]), h = Math.min(d.y1, r[3]) - Math.max(d.y0, r[1]); return w <= 0 || h <= 0 ? 0 : w * h / (area(d) + 1e-9); };
@@ -188,6 +190,7 @@ function candidates(heroes, S, minS) {
   for (const h of heroes) {
     const f = focus(h), hw = h.x1 - h.x0, hh = h.y1 - h.y0;
     for (const s of SCALES) {
+      if (h.scene && !h.dp && s < .5) continue; // a small patch of scenery is just a patch
       const fit = Math.max(hw, hh) / s; if (fit > (bigish(h) ? 1.7 : 1.02) || fit < .16) continue;
       for (const [tx, ty] of PT) push(h, s, tx, ty, f);
       for (const [tx, ty] of [[.5, .5], [.5, .42], [.5, .6], [1 / 3, .5], [2 / 3, .5], [.5, 1 / 3], [.5, 2 / 3]]) push(h, s, tx, ty, f);
@@ -266,17 +269,18 @@ function describe(c, dets, S, heroes) {
   if (h.kind !== 'light') why.push({k: 'hero', x: clamp(fx, .06, .94), y: clamp(fy, .06, .94), text: Math.min(...PT.map(p => Math.hypot(fx - p[0], fy - p[1]))) < .13 ? one + ' where lines cross' : Math.min(Math.abs(fx - 1 / 3), Math.abs(fx - 2 / 3)) < .07 ? one + ' on the third' : Math.abs(fx - .5) < .09 ? one + ' centered' : one + ' given room'});
   if (c.hq) why.push({k: 'horizon', y: c.hq, text: c.hq > .6 ? 'horizon kept low' : c.hq < .42 ? 'horizon kept high' : 'level horizon'});
   if (c.sq && c.sq[1] > .5) tips.push('Let the sky take up most of it.'); else if (S.sun && !c.sq && h.kind !== 'light') tips.push("Let the sun light the scene from outside the frame.");
-  if (c.s < .42) tips.push(`Isolate the ${one}, go tighter.`); else if (h.kind === 'life') tips.push('Leave space where they’re looking.'); else if (c.hq > .6) tips.push('Keep the horizon low and level.'); else tips.push(`Give the ${one === 'light' ? 'scene' : one} some room.`);
+  if (h.found) tips.push(c.s < .3 ? 'Easy to miss. Hold steady while it zooms.' : 'Easy to miss. Let it fill the frame.'); else if (c.s < .42) tips.push(`Isolate the ${one}, go tighter.`); else if (h.kind === 'life') tips.push('Leave space where they’re looking.'); else if (c.hq > .6) tips.push('Keep the horizon low and level.'); else tips.push(`Give the ${one === 'light' ? 'scene' : one} some room.`);
   if (S.mean < .22 && !gold) tips.unshift('Low light, hold steady.');
   return {label, why, tip: tips[0]};
 }
 
 const MEMO = new Map(); // only used by the test bench
 async function tasteMemo(im, rs, S, dets, m) { if (!m) return taste(im, rs, S, dets); const k = r => r.map(v => v.toFixed(3)).join(), need = rs.filter(r => !m.t.has(k(r))); if (need.length) (await taste(im, need, S, dets)).forEach((v, i) => m.t.set(k(need[i]), v)); return rs.map(r => m.t.get(k(r))); }
+let hints = null;
 async function scan(im, opt) {
   G = opt.cfg ? {...C0, ...opt.cfg} : C0; const t0 = performance.now(), kc = opt.ck && MEMO.get(opt.ck), tiles = opt.tiles == null ? (tDet < 110 ? 4 : tDet < 600 ? 2 : 0) : opt.tiles;
-  const dets0 = kc ? kc.d.map(d => ({...d})) : await look(im, tiles), t1 = performance.now(), S = kc ? kc.S : analyse(im, dets0); if (!S.sub) { S.sub = await subjects(im); S.sod = integral(S.sub.m, SM, SM); }
-  const subs = S.sub.list, dets = rate(dets0, S), minS = Math.max(.125, opt.minS || .24); S.soft = opt.soft || .16; if (opt.ck && !kc) MEMO.set(opt.ck, {d: dets0.map(d => ({...d})), S, t: new Map()});
+  const dets0 = kc ? kc.d.map(d => ({...d})) : await (async () => { HINT = opt.ck ? null : []; try { return await look(im, tiles); } finally { hints = HINT; HINT = null; } })(), t1 = performance.now(), S = kc ? kc.S : analyse(im, dets0); if (!S.sub) { S.sub = await subjects(im); S.sod = integral(S.sub.m, SM, SM); }
+  const subs = S.sub.list, dets = rate(dets0, S), minS = Math.max(.125, opt.minS || .24); S.soft = opt.soft || .16; S.dbg = opt.dbg; if (opt.ck && !kc) MEMO.set(opt.ck, {d: dets0.map(d => ({...d})), S, t: new Map()});
   let singles = dets.filter(d => d.kind !== 'clutter' && d.hero > .12).slice(0, 7); const heroes = [...singles, ...groups(dets).slice(0, 3)];
   if (scNet) { if (!S.co) { S.dp = depthOf(im); S.co = await worth(im, COARSE); } warm(S, S.co[0].p); }
   if (S.sun) heroes.push({x0: S.sun.x - S.sun.r, y0: S.sun.y - S.sun.r, x1: S.sun.x + S.sun.r, y1: S.sun.y + S.sun.r, label: 'light', kind: 'light', w: .85, hero: S.sun.warm ? .55 + Math.min(.3, S.golden * 1.5) : .3, conf: 1});
@@ -294,19 +298,20 @@ async function scan(im, opt) {
     pk.sort((a, b) => b.v - a.v); const top = pk[0].v + 1e-6; const pick = []; for (const p of pk) if (pick.length < 3 && !pick.some(q => iou(p, q) > .1) && !dets.some(d => d.kind === 'life' && inside(d, [p.x0, p.y0, p.x1, p.y1]) > .3)) pick.push(p);
     for (const p of pick) heroes.push({...p, label: 'detail', kind: 'detail', w: .4, hero: .32 * p.v / top, conf: 1, sal: p.v});
   }
+  if (scNet && gemOut && hints && !large) { await gemHunt(im, S, dets, heroes, minS); }
   if (scNet) { // a flat poster with a face on it is not a person, and a bare floor is not a subject
-    const chk = heroes.filter(h => !h.scene && h.kind !== 'light').sort((a, b) => b.hero - a.hero).slice(0, 8), around = h => { const w = h.x1 - h.x0, q = h.y1 - h.y0, s = clamp(Math.max(w, q) * 1.35, .1, 1), x = clamp((h.x0 + h.x1) / 2 - s / 2, 0, 1 - s), y = clamp((h.y0 + h.y1) / 2 - s / 2, 0, 1 - s); return [x, y, x + s, y + s]; };
-    (await worth(im, chk.map(around))).forEach((e, i) => { const h = chk[i], f = fake(e, h, S); h.e = e; h.hero *= f; h.fake = f < .3; if (h.parts) for (const p of h.parts) p.hero *= f; });
+    const chk = heroes.filter(h => !h.scene && !h.gem && h.kind !== 'light').sort((a, b) => b.hero - a.hero).slice(0, 8), around = h => { const w = h.x1 - h.x0, q = h.y1 - h.y0, s = clamp(Math.max(w, q) * 1.35, .1, 1), x = clamp((h.x0 + h.x1) / 2 - s / 2, 0, 1 - s), y = clamp((h.y0 + h.y1) / 2 - s / 2, 0, 1 - s); return [x, y, x + s, y + s]; };
+    (await worth(im, chk.map(around))).forEach((e, i) => { const h = chk[i], f = fake(e, h, S); h.e = e; h.hero *= f; h.fake = f < .3; if (h.parts) for (const p of h.parts) p.hero *= f; }); for (const h of heroes) if (h.gem != null && h.kind === 'life') { const f = fake(h.e, h, S); h.hero *= f; h.fake = f < .3; }
     { const q = S.co[0].p, out = q[2] + q[5] + q[6] + q[11] + q[8] + q[9]; if (out < .25 && heroes.some(h => h.scene)) for (let i = heroes.length - 1; i >= 0; i--) { const h = heroes[i]; if (h.kind === 'detail' && !h.sub) heroes.splice(i, 1); } } // indoors, an unnamed patch is just a patch
   }
   const star = f => heroes.reduce((m, h) => h.scene || h.fake || !f(h) || h.kind === 'light' || h.kind === 'nature' || h.kind === 'place' || h.blob || h.kind === 'detail' || atEdge(h) ? m : Math.max(m, h.hero), 0); S.star = star(() => 1); S.named = star(h => h.label !== 'subject'); // a clear subject beats a nice view of everything
   if (opt.dbg) console.log('star', S.star, heroes.map(h => h.label + ' ' + h.kind + ' ' + h.hero.toFixed(2)).join(', '));
-  const all = candidates(heroes, S, minS).concat(scenes(heroes, minS)).map(c => judge(c, dets, S)).sort((a, b) => b.j - a.j), short = []; const perH = new Map();
-  for (const c of all) { if (short.length >= (opt.n || 16)) break; if ((perH.get(c.h) || 0) >= (c.h.dp ? 5 : c.h.scene ? 2 : 6) || short.some(q => ov(q.r, c.r) > .8)) continue; perH.set(c.h, (perH.get(c.h) || 0) + 1); short.push(c); }
+  const all = candidates(heroes, S, minS).concat(scenes(heroes, minS, S)).map(c => judge(c, dets, S)).sort((a, b) => b.j - a.j), short = []; const perH = new Map();
+  for (const c of all) { if (short.length >= (opt.n || 16)) break; if ((perH.get(c.h) || 0) >= (c.h.dp ? 5 : c.h.scene ? 2 : c.h.gem != null ? 4 : 6) || short.some(q => ov(q.r, c.r) > .8)) continue; perH.set(c.h, (perH.get(c.h) || 0) + 1); short.push(c); }
   const t2 = performance.now(), tv = await tasteMemo(im, short.map(c => c.r), S, dets, opt.ck && MEMO.get(opt.ck)), za = zs(tv.map(t => t.rank)), zb = zs(tv.map(t => t.nima));
-  const ev = scNet ? await worth(im, short.map(c => c.r)) : null; short.forEach((c, i) => { c.nima = tv[i].nima; c.total = c.j + G.rank * za[i] + G.nima * zb[i]; if (ev) { c.e = ev[i]; c.total += G.scn * clamp(ev[i].lo, -3.5, 3.5); if (c.h.fake) c.total -= 4; if (S.dp.v < .25 && c.h.kind !== 'life' && c.h.kind !== 'vehicle') c.total -= 3 * clamp((sum(ev[i].p, FLOOR) - .3) / .35, 0, 1); if (c.h.scene) c.total -= c.h.dp ? 3 * clamp((S.named - .4) / .4, 0, 1) : G.star * clamp((S.star - .3) / .5, 0, 1); if ((c.h.kind === 'detail' || c.h.blob) && c.h.label !== 'skyline shape') c.total -= 2.4 * clamp((1.2 - ev[i].lo) / 1.5, 0, 1); } }); short.sort((a, b) => b.total - a.total);
+  const ev = scNet ? await worth(im, short.map(c => c.r)) : null; short.forEach((c, i) => { c.nima = tv[i].nima; c.total = c.j + G.rank * za[i] + G.nima * zb[i]; if (ev) { c.e = ev[i]; c.total += (c.h.gem != null && c.h.kind === 'object' ? .3 : 1) * G.scn * clamp(ev[i].lo, -3.5, 3.5); c.total += gemBonus(c, ev[i], S, dets); if (c.h.fake) c.total -= 4; if (S.dp.v < .25 && c.h.kind !== 'life' && c.h.kind !== 'vehicle') c.total -= 3 * clamp((sum(ev[i].p, FLOOR) - .3) / .35, 0, 1); if (c.h.scene) c.total -= c.h.dp ? 3 * clamp((S.named - .4) / .4, 0, 1) : G.star * clamp((S.star - .3) / .5, 0, 1); if ((c.h.kind === 'detail' || c.h.blob) && c.h.label !== 'skyline shape') c.total -= 2.4 * clamp((1.2 - ev[i].lo) / 1.5, 0, 1); } }); short.sort((a, b) => b.total - a.total);
   if (!short.length) { const h = heroes[0] || dets.filter(d => d.kind !== 'clutter')[0] || {x0: .2, y0: .2, x1: .8, y1: .8, label: 'scene', kind: 'detail', hero: .1, conf: 1, w: .3}, q = [.02, .02, .98, .98]; short.push({r: q, s: .96, h, total: 0, nima: 0, w: {}, near: true}); }
-  const picks = []; for (const c of short) if (picks.length < 3 && !picks.some(q => ov(q.r, c.r) > .5)) picks.push(c);
+  const picks = []; for (const c of short) if (picks.length < (S.gems ? 4 : 3) && !(picks.length > 1 && c.total < picks[0].total - 7) && !picks.some(q => ov(q.r, c.r) > .5 || (q.h === c.h && c.h.gem != null))) picks.push(c);
   const box = d => ({x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1, label: d.label, kind: d.kind, conf: d.conf});
   const shots = picks.map(c => ({r: c.r, score: c.total, nima: c.nima, w: c.w, hero: box(c.h), ...describe(c, dets, S, heroes), ...(c.near ? {tip: 'Fills the frame. Step back a little for breathing room.'} : {})})), b = picks[0];
   const seen = dets.filter(d => area(d) > .002).slice(0, 7).map(box); if (S.sun) seen.push({x0: S.sun.x - S.sun.r, y0: S.sun.y - S.sun.r, x1: S.sun.x + S.sun.r, y1: S.sun.y + S.sun.r, label: 'sun', kind: 'light', conf: 1});
@@ -328,7 +333,7 @@ async function grade(im) {
   if (clear) { Ls = qt(In, .5); Lb = qt(Out, .5); // only a subject that is dark against its own background gets lifted: the light is fixed, not the subject
     const gap = Lb - Ls; if (gap > .07 && Ls < .42) { const sil = Ls < .12 && (S.sun || gold) ? .25 : 1; li.sub = clamp(2.2 * Math.log2(Math.min(.42, Lb * .85) / Math.max(.05, Ls)) * .95, 0, pa > .02 ? 1.25 : 1.4) * step(.07, .2, gap) * sil; } if (li.sub < .1 && !night && Lb > .3 && cover > .04) li.bg = .12; }
   li.sh = clamp((.2 - p25) * 2.6, 0, .5) * (night ? .35 : 1) * (gold ? .7 : 1); li.hi = clamp((hot - .02) * 5, 0, .5);
-  const busy = clamp((spread - .7) / .2, 0, 1) * .8 + .2 * (p10 < .03), vivid = clamp((sat - .42) / .2, 0, 1), st = {con: .16 * (1 - .8 * busy), vib: .24 * (1 - .8 * vivid)}; let kind = ''; const lamps = !night && !gold && !(S.sun) && pa < .06 && !food && !life && !!all && (all.lamp > (place[2] + place[5] + place[6] + place[11] > .5 ? .4 : -.9) || (all.lamp > -2.2 && S.dusk > .02 && place[2] + place[5] + place[6] + place[11] < .3));
+  const busy = clamp((spread - .7) / .2, 0, 1) * .8 + .2 * (p10 < .03), vivid = clamp((sat - .42) / .2, 0, 1), st = {con: .16 * (1 - .8 * busy), vib: .24 * (1 - .8 * vivid)}; let kind = ''; const lamps = !night && !gold && !(S.sun) && pa < .06 && !food && !life && !!all && (all.lamp > (place[2] + place[5] + place[6] + place[11] > .5 ? .4 : -.9) || (all.lamp > -3.1 && S.dusk > .02 && place[2] + place[5] + place[6] + place[11] < .3));
   if (night) { kind = 'night'; Object.assign(st, {con: .16 * (1 - busy * .7) * clamp(p10 / .05, .15, 1), split: .4, sc: [-.02, .005, .04], hc: [.04, .015, -.02], hal: .14, vib: .14 * (1 - vivid)}); }
   else if (gold) { kind = 'golden'; Object.assign(st, {temp: .07, split: .55, sc: [-.015, 0, .035], hc: [.06, .025, -.045], glow: .1, vib: .22 * (1 - vivid * .8)}); }
   else if (lamps) { kind = 'lights'; li.mid = clamp((med - .24) * 2.6, 0, .95); li.hi = Math.max(li.hi, .1); li.sh = Math.min(li.sh, .15); li.sub = Math.min(li.sub, .6); Object.assign(st, {con: .34 * (1 - busy * .45), temp: -.1, split: .8, sc: [-.03, .004, .055], hc: [.035, .012, -.015], hal: .16, vib: .3 * (1 - vivid * .7), vig: .26}); }
