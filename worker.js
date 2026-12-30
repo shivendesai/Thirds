@@ -25,7 +25,7 @@ async function load(small) {
   [det, tDet] = await open('detect.onnx', 0, () => T('images', [1, 3, DH, DW]), true);
   [nima, tNima] = await open('nima.onnx', 1, () => T('x', [4, 3, NR, NR]));
   [sod] = await open('subject.onnx', 2, () => T('x', [1, 3, UR, UR]));
-  try { [scNet] = await open('scene.onnx', 4, () => T('x', [SB, 3, SR, SR])); } catch (e) { scNet = null; } // without it the finder falls back to subjects only
+  try { [scNet] = await open('scene.onnx?v=8', 4, () => T('x', [SB, 3, SR, SR])); } catch (e) { scNet = null; } // without it the finder falls back to subjects only
   try { [pro] = await open('grade.onnx', 3, () => ({...T('x', [1, 3, 256, 256]), ...T('s', [1, 18])})); } catch (e) { pro = null; } // the camera still works without it
   const [rk, lb] = await J; RK = rk.both; LAB = lb;
   postMessage({t: 'ready', ep: EP, tDet, tNima});

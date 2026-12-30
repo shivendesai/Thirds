@@ -10,7 +10,7 @@ const set = {ar: store.get('ar', '3:4'), timer: 0, grid: store.get('grid', true)
 
 // ---------- staying alive: keep the screen on, notice when iOS kills the page, come straight back
 let awake = null; async function keepAwake() { try { if (navigator.wakeLock && running && !document.hidden && (!awake || awake.released)) awake = await navigator.wakeLock.request('screen'); } catch (e) {} }
-const life = store.get('life', null), bornAt = Date.now(), resume = !!(life && life.on && Date.now() - life.t < 15 * 60e3), VER = 8, fresh = store.get('ver', 0) !== VER, crashed = resume && !life.bg && !fresh; if (fresh) { store.set('ver', VER); store.set('lite', 0); store.set('log', []); } let lite = store.get('lite', 0);
+const life = store.get('life', null), bornAt = Date.now(), resume = !!(life && life.on && Date.now() - life.t < 15 * 60e3), VER = 9, fresh = store.get('ver', 0) !== VER, crashed = resume && !life.bg && !fresh; if (fresh) { store.set('ver', VER); store.set('lite', 0); store.set('log', []); } let lite = store.get('lite', 0);
 if (resume && !fresh) { const log = store.get('log', []); log.push({at: life.t, s: Math.round((life.t - life.t0) / 1000), m: life.m, ep: life.ep, bg: life.bg, lite, v: VER}); store.set('log', log.slice(-6)); if (crashed) store.set('lite', lite = Math.min(2, lite + 1)); }
 const beat = () => { if (running) store.set('life', {on: 1, t: Date.now(), t0: bornAt, m: mode, ep: winfo.ep, bg: document.hidden ? 1 : 0}); }; setInterval(beat, 2000); setTimeout(() => { if (running && lite) store.set('lite', lite - 1); }, 6 * 60e3);
 const kill = (...c) => { for (const x of c) if (x && x.getContext) { x.width = x.height = 0; } else if (x && x.close) x.close(); }; // give canvas memory back now, not whenever
